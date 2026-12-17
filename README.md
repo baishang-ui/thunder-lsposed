@@ -16,7 +16,7 @@ LSPosed · 系统设置集成 · COUI 2.0
 
 | 📦 当前版本 | 📱 适配系统 | 🔌 框架接口 |
 | --- | --- | --- |
-| **3.0.0** · versionCode **16** | ColorOS 17 · Android 17 | libxposed API **102** |
+| **3.1.1** · versionCode **18** | ColorOS 17 · Android 17 | libxposed API **102** |
 
 应用包名及源码命名空间统一为 `io.github.baishangui.thunder`，配置格式为 `thunder.settings`。
 
