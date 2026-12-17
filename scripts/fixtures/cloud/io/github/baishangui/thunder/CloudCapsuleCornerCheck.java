@@ -115,6 +115,19 @@ public final class CloudCapsuleCornerCheck {
             check(mini.attachListeners.size()==1&&mini.layoutListeners.size()==1,"mini reattach keeps exactly one lifecycle and size listener");
             for(var listener:java.util.List.copyOf(mini.attachListeners))listener.onViewDetachedFromWindow(mini);
         }
+        SizedCapsule incompatible=new SizedCapsule();
+        GradientDrawable original=(GradientDrawable)incompatible.getBackground();original.setCornerRadius(13);
+        CloudCheck.after(BASE+"onAttachedToWindow",incompatible,null);
+        var unknown=new android.view.ViewOutlineProvider(){
+            public void getOutline(android.view.View view,android.graphics.Outline outline){}
+        };
+        Reflect.setAdditionalInstanceField(unknown,"thunder.cloud-capsule-outline",true);
+        incompatible.setOutlineProvider(unknown);
+        for(var listener:java.util.List.copyOf(incompatible.layoutListeners))
+            listener.onLayoutChange(incompatible,0,0,600,176,0,0,600,160);
+        check(incompatible.layoutListeners.isEmpty()&&incompatible.getOutlineProvider()==null,
+            "incompatible outline cannot escape the host layout callback or retry every frame");
+        close(13,original.getCornerRadius(),"failed layout restores the original capsule radius");
         System.out.println("Verified "+checks+" capsule range and circular-layer checks.");
     }
 }

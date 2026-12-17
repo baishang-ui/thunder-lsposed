@@ -3,6 +3,10 @@ package android.animation;
 import java.util.ArrayList;
 
 public class Animator {
+    private long delay;
+    public long getStartDelay(){return delay;}
+    public void setStartDelay(long delay){this.delay=delay;}
+    public long getTotalDuration(){return delay;}
     public interface AnimatorListener {
         default void onAnimationStart(Animator a){}
         default void onAnimationEnd(Animator a){}

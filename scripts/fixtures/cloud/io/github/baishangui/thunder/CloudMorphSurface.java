@@ -99,5 +99,10 @@ final class CloudMorphSurface {
     void frame(CloudMorphHook.Frame value){frameWrites++;frame=value;suppressNative();}
     void settleInput(boolean value){expanded=value;inputOwnership.settle(value);}
     void settle(boolean value){settleInput(value);}
-    void dispose(){disposed=true;attached=false;container.setAlpha(1);if(card!=null)card.setAlpha(1);if(owner!=null)owner.setAlpha(1);}
+    void dispose(){
+        disposed=true;attached=false;container.setAlpha(1);
+        for(var layer:layers.values())layer.dispose();
+        layers.clear();
+        if(card!=null)card.setAlpha(1);if(owner!=null)owner.setAlpha(1);
+    }
 }

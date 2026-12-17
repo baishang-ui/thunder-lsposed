@@ -46,6 +46,7 @@ final class CloudMorphHook {
     private static final Map<View,CapsuleEndpoint> capsuleEndpoints=new WeakHashMap<>();
     private static final Map<View,Frame> velocities=new WeakHashMap<>();
     private static final Map<View,Frame> capsuleAnchors=new WeakHashMap<>();
+    private static final Map<View,java.lang.ref.WeakReference<View>> lastCapsules=new WeakHashMap<>();
     private static final Map<View,Frame> cameraAnchors=new WeakHashMap<>();
     private static final Map<View,Object> nativeContentRevisions=new WeakHashMap<>();
     private static final Map<View,Object> pendingContentRevisions=new IdentityHashMap<>();
@@ -61,7 +62,15 @@ final class CloudMorphHook {
         CapsuleGoal(String key,int width){this(key,width,null);}
     }
     private record CapsuleEndpoint(View capsule,String key,String previousKey,int width,int measuredWidth) { }
-    private record Request(Object builder,Mode mode,ClassLoader loader,CapsuleGoal goal) { }
+    private record NativeTargets(View container,Object window) { }
+    private record Request(Object builder,Mode mode,ClassLoader loader,CapsuleGoal goal,NativeTargets nativeTargets) {
+        Object window() {
+            if(nativeTargets!=null)return nativeTargets.window;
+            if(mode==Mode.CARD_HIDE)return dismissalWindow(this);
+            if(capsuleOnly(mode))return builder;
+            return Reflect.getObjectField(builder,mode==Mode.NORMAL_OPEN||mode==Mode.NORMAL_CLOSE?"j":"k");
+        }
+    }
     private record Target(View view,View owner,boolean instant) { }
     private record ContentSnapshot(Object revision) { }
     private record EngineRevision(Object model,int fingerprint) { }
@@ -115,7 +124,7 @@ final class CloudMorphHook {
                 }
             }
         }
-        return new Request(builder,mode,loader,goal);
+        return new Request(builder,mode,loader,goal,null);
     }
     private static CapsuleGoal bubbleGoal(Object ui) {
         if(ui==null||!(Reflect.getObjectField(ui,"c") instanceof Enum<?> state))return null;
@@ -123,10 +132,70 @@ final class CloudMorphHook {
         return state.name().equals("NORMAL")&&Reflect.getObjectField(ui,"b") instanceof String key?new CapsuleGoal(key,0,false):null;
     }
 
-    static void install(ClassLoader loader) {
-        CloudTextHook.install(loader);
-        bind("text-renderer",CloudTextRenderer::install);
-        installContentRevisions(loader);
+    private static void installNativeScenes(ClassLoader loader) {
+        String prefix=CloudHook.R8;
+        bind("native-builder",()->Api102Runtime.findAndHookMethod(prefix+"af1",loader,"invoke",new HookCallback(){
+            @Override protected void beforeHookedMethod(Param param)throws Throwable {
+                if(!enabled())return;
+                Object builder=Reflect.getObjectField(param.thisObject,"c");
+                Mode mode=mode(builder);
+                if(mode==Mode.CAPSULE_ENTER||mode==Mode.CAPSULE_UPDATE)return;
+                Object plugin=Reflect.findClass(prefix+"xk",loader).getDeclaredField("f").get(null);
+                Object host=plugin==null?null:Reflect.getObjectField(plugin,"c");
+                if(host==null||!(Reflect.callMethod(host,"l") instanceof View container))return;
+                if(mode==null||cardless(mode)){
+                    Motion waiting=awaitingMotions.get(container);
+                    if(waiting!=null&&waiting.request.nativeTargets!=null)waiting.finish(true);
+                    Motion motion=containerMotions.get(container);
+                    if(motion!=null&&motion.request.nativeTargets!=null)motion.finish(true);
+                    return;
+                }
+                Object window=Reflect.findClass(prefix+"ia1",loader).getDeclaredField("p").get(null);
+                if(window==null)return;
+                param.setObjectExtra(MORPH,new Request(builder,mode,loader,null,new NativeTargets(container,window)));
+            }
+            @Override protected void afterHookedMethod(Param param){
+                if(!param.hasThrowable()&&param.getResult()!=null&&param.getObjectExtra(MORPH) instanceof Request request)
+                    Reflect.setAdditionalInstanceField(param.getResult(),MORPH,request);
+            }
+        }));
+        bind("native-clock",()->Api102Runtime.findAndHookMethod(prefix+"z4",loader,"r",prefix+"t11",sceneClock()));
+        bind("native-position",()->Api102Runtime.findAndHookMethod(prefix+"co",loader,"e",new HookCallback(){
+            @Override protected void beforeHookedMethod(Param param){
+                if(Reflect.callMethod(param.thisObject,"getCardContainer") instanceof View card)positionNativeCard(card);
+            }
+        }));
+        bind("native-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(prefix+"z4",loader),"e","g"));
+        bind("native-builder-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(prefix+"af1",loader),"invoke"));
+    }
+    private record NativeOffset(float baseX,float baseY,float appliedX,float appliedY) { }
+    private static void positionNativeCard(View card){
+        String key="thunder.native-card-offset";
+        NativeOffset previous=(NativeOffset)Reflect.getAdditionalInstanceField(card,key);
+        HookConfig config=ShadeHook.snapshot();
+        boolean active=config.enabled&&config.scopedCloud("cloud")&&config.cloudCardPositionEnabled;
+        if(!active&&previous==null)return;
+        float baseX=card.getTranslationX(),baseY=card.getTranslationY();
+        if(previous!=null){
+            if(baseX==previous.appliedX)baseX=previous.baseX;
+            if(baseY==previous.appliedY)baseY=previous.baseY;
+        }
+        float targetX=baseX,targetY=baseY;
+        if(active&&card.getWidth()>0&&card.getHeight()>0){
+            var display=card.getResources().getDisplayMetrics();
+            float[] origin=location(card);
+            float left=origin[0]+baseX,top=origin[1]+baseY;
+            if(card.getWidth()<display.widthPixels)targetX+=Math.max(-left,Math.min(display.widthPixels-left-card.getWidth(),config.cloudCardOffsetX*display.density));
+            if(card.getHeight()<display.heightPixels)targetY+=Math.max(-top,Math.min(display.heightPixels-top-card.getHeight(),config.cloudCardOffsetY*display.density));
+        }
+        if(active)Reflect.setAdditionalInstanceField(card,key,new NativeOffset(baseX,baseY,targetX,targetY));
+        else Reflect.removeAdditionalInstanceField(card,key);
+        card.setTranslationX(targetX);card.setTranslationY(targetY);
+    }
+
+    static void install(ClassLoader loader,boolean modern) {
+        String controller=modern?CloudHook.R8+"kk":BASE+"capsule.h";
+        String windowClass=modern?CloudHook.R8+"ia1":BASE+"card.window.i";
         bind("shade-visibility",()->Api102Runtime.findAndHookMethod(
             "com.android.systemui.shade.NotificationShadeWindowControllerImpl",loader,"onShadeOrQsExpanded",Boolean.class,
             new HookCallback(){@Override protected void afterHookedMethod(Param p){
@@ -136,6 +205,7 @@ final class CloudMorphHook {
             HookCallback callback=new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     if(method.equals("j")&&Boolean.TRUE.equals(p.args[0]))return;
+                    if(modern)return;
                     if(supersededCloses.containsKey(p.thisObject)){p.setObjectExtra(MORPH,true);p.setResult(null);ShadeHook.resourceHit("cloud-morph-stale-hide-dropped");return;}
                     Motion motion=windows.get(p.thisObject);
                     if(motion==null||motion.closed||!motion.started||motion.visualEnded||motion.spec.opening)return;
@@ -149,23 +219,33 @@ final class CloudMorphHook {
                         root.getVisibility()==View.VISIBLE&&root.isAttachedToWindow())return;
                     windowOwners.remove(p.thisObject);
                     Motion motion=containerMotions.get(container);
-                    if(motion!=null&&!motion.spec.opening)return;
+                    if(motion!=null&&!motion.spec.opening){
+                        if(modern&&motion.visualEnded)motion.finish(false);
+                        return;
+                    }
+                    if(modern&&motion!=null){motion.finish(true);return;}
                     CloudMorphSurface shared=sessions.get(container);
                     if(shared!=null&&shared.hasCardInput())shared.dispose();
                 }
             };
-            if(method.equals("j"))Api102Runtime.findAndHookMethod(BASE+"card.window.i",loader,method,boolean.class,callback);
-            else Api102Runtime.findAndHookMethod(BASE+"card.window.i",loader,method,callback);
+            if(method.equals("j"))Api102Runtime.findAndHookMethod(windowClass,loader,method,boolean.class,callback);
+            else Api102Runtime.findAndHookMethod(windowClass,loader,method,callback);
         });
         bind("capsule-layout",() -> Api102Runtime.findAndHookMethod(BASE+"capsule.ui.view.CapsuleContainer",loader,"onLayout",
             boolean.class,int.class,int.class,int.class,int.class,new HookCallback(){
                 @Override protected void afterHookedMethod(Param p){
                     if(p.hasThrowable()||!enabled())return;
-                    try{syncCapsule((View)p.thisObject,loader);}
+                    try{
+                        View container=(View)p.thisObject;
+                        if(modern){
+                            if(!containerMotions.containsKey(container)&&container.getVisibility()==View.VISIBLE)
+                                rememberAnchor(container,true);
+                        }else syncCapsule(container,loader);
+                    }
                     catch(Throwable error){ShadeHook.frameworkFailure("cloud-capsule-sync",error);}
                 }
             }));
-        bind("camera-position",()->Api102Runtime.findAndHookMethod(BASE+"capsule.h",loader,"f",int.class,Rect.class,Rect.class,new HookCallback(){
+        if(!modern)bind("camera-position",()->Api102Runtime.findAndHookMethod(controller,loader,"f",int.class,Rect.class,Rect.class,new HookCallback(){
             @Override protected void afterHookedMethod(Param p){
                 if(p.hasThrowable()||!(Reflect.callMethod(p.thisObject,"l") instanceof View container))return;
                 Rect hole=(Rect)p.args[1];
@@ -175,7 +255,7 @@ final class CloudMorphHook {
                     diameter,diameter,diameter/2f,0));
             }
         }));
-        bind("capsule-input",() -> Api102Runtime.findAndHookMethod(BASE+"capsule.ui.view.CapsuleContainerRoot",loader,"dispatchTouchEvent",
+        if(!modern)bind("capsule-input",() -> Api102Runtime.findAndHookMethod(BASE+"capsule.ui.view.CapsuleContainerRoot",loader,"dispatchTouchEvent",
             android.view.MotionEvent.class,new HookCallback(){
                 @Override protected void beforeHookedMethod(Param p){
                     if(!CloudMorphSurface.forwardingTouch()&&CloudMorphSurface.sourceRootOwnsInput((View)p.thisObject))p.setResult(false);
@@ -186,14 +266,27 @@ final class CloudMorphHook {
             android.view.MotionEvent.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     if(!enabled()){refresh();return;}
-                    Object handler=Reflect.getObjectField(p.thisObject,"b");
+                    Object handler=Reflect.getObjectField(p.thisObject,modern?"c":"b");
                     if(handler==null)return;
                     Object container=Reflect.getObjectField(handler,"b");
                     if(container==null)return;
-                    View capsule=capsuleSurface(container);
-                    if(capsule!=null){captureCapsule(capsule);Frame frame=capsuleAnchors.get(capsule);if(frame!=null&&container instanceof View parent)capsuleAnchors.put(parent,frame);ShadeHook.resourceHit("cloud-morph-touch");}
+                    if(container instanceof View parent)rememberAnchor(parent,modern);
                 }
             }));
+        bind("host-visibility",()->Api102Runtime.findAndHookMethod(controller,loader,"w",boolean.class,new HookCallback(){
+            @Override protected void afterHookedMethod(Param p){
+                if(p.hasThrowable())return;
+                Object view=Reflect.callMethod(p.thisObject,"l");
+                if(view instanceof View container){
+                    boolean shown=(Boolean)p.args[0];hostVisibility.put(container,shown);
+                    CloudMorphSurface shared=sessions.get(container);if(shared!=null)shared.hostVisibility(shown&&!shadeExpanded);
+                }
+            }
+        }));
+        if(modern){installNativeScenes(loader);return;}
+        CloudTextHook.install(loader);
+        bind("text-renderer",CloudTextRenderer::install);
+        installContentRevisions(loader);
         // Card scenes, including the blank variants y / J0, pass through B0.
         // Keep its outer fraction-condition fragment: it advances the host's event state.
         bind("builder",() -> Api102Runtime.findAndHookMethod(BASE+"animatorscenes.B0",loader,"invoke",new HookCallback() {
@@ -224,17 +317,7 @@ final class CloudMorphHook {
             }
         }));
         bind("clock",() -> Api102Runtime.findAndHookMethod(BASE+"engine.animatorengine.h",loader,"g",
-            BASE+"engine.animatorengine.o",new HookCallback() {
-                @Override protected void afterHookedMethod(Param p) {
-                    Object tagged=Reflect.getAdditionalInstanceField(p.thisObject,MORPH);
-                    if(tagged instanceof Request)Reflect.removeAdditionalInstanceField(p.thisObject,MORPH);
-                    if(!(tagged instanceof Request request))return;
-                    if(p.hasThrowable()||!(p.getResult() instanceof Animator original)||!enabled()){releaseEntry(request.builder,true);return;}
-                    Motion motion=new Motion(request,original);
-                    original.addListener(motion);
-                    ShadeHook.resourceHit("cloud-morph-native-lifecycle");
-                }
-            }));
+            BASE+"engine.animatorengine.o",sceneClock()));
         // Reserve entry before native binding/layout. Otherwise onLayout can finish
         // its own appearance before the real app-arrival graph is even started.
         for(String scene:new String[]{"e","f","h","j"})bind("prepare-entry-"+scene,()->
@@ -262,18 +345,6 @@ final class CloudMorphHook {
                     if(entry!=null){Reflect.setAdditionalInstanceField(p.getResult(),MORPH,request(p.thisObject,entry,loader,p.args.length>1?p.args[1]:null));ShadeHook.observed("cloud-morph-direct-entry",entry.name());}
                 }
             }));
-        bind("host-visibility",()->Api102Runtime.findAndHookMethod(BASE+"capsule.h",loader,"w",boolean.class,new HookCallback(){
-            @Override protected void afterHookedMethod(Param p){
-                // Remember the outer host while disabled too: enabling our own
-                // animation does not make the native H visibility bit toggle.
-                if(p.hasThrowable())return;
-                Object view=Reflect.callMethod(p.thisObject,"l");
-                if(view instanceof View container){
-                    boolean shown=(Boolean)p.args[0];hostVisibility.put(container,shown);
-                    CloudMorphSurface shared=sessions.get(container);if(shared!=null)shared.hostVisibility(shown&&!shadeExpanded);
-                }
-            }
-        }));
         bind("capsule-visibility",()->Api102Runtime.findAndHookMethod(BASE+"capsule.h",loader,"y",boolean.class,boolean.class,new HookCallback(){
             @Override protected void afterHookedMethod(Param p){
                 if(p.hasThrowable()||!enabled())return;
@@ -287,6 +358,17 @@ final class CloudMorphHook {
         }));
         bind("clock-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"engine.animatorengine.h",loader),"s","g"));
         bind("builder-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"animatorscenes.B0",loader),"invoke"));
+    }
+    private static HookCallback sceneClock(){
+        return new HookCallback(){
+            @Override protected void afterHookedMethod(Param param){
+                if(!(Reflect.getAdditionalInstanceField(param.thisObject,MORPH) instanceof Request request))return;
+                Reflect.removeAdditionalInstanceField(param.thisObject,MORPH);
+                if(param.hasThrowable()||!(param.getResult() instanceof Animator original)||!enabled()){releaseEntry(request.builder,true);return;}
+                original.addListener(new Motion(request,original));
+                ShadeHook.resourceHit("cloud-morph-native-lifecycle");
+            }
+        };
     }
     private static void installContentRevisions(ClassLoader loader) {
         String template="com.oplus.systemui.plugins.shared.template.wrapper.impl.u";
@@ -377,15 +459,28 @@ final class CloudMorphHook {
     private static Target instantTarget(Object owner) {
         return owner instanceof View parent&&Reflect.callMethod(owner,"getInstantView") instanceof View view?new Target(view,parent,true):null;
     }
-    static View capsuleSurface(Object container) {
-        if(miniSelected(container)) {
+    private static void rememberAnchor(View container,boolean modern){
+        View capsule=capsuleSurface(container,modern);
+        if(capsule==null)return;
+        captureCapsule(capsule);
+        Frame frame=capsuleAnchors.get(capsule);
+        if(frame!=null){
+            capsuleAnchors.put(container,frame);
+            if(modern)lastCapsules.put(container,new java.lang.ref.WeakReference<>(capsule));
+        }
+    }
+    static View capsuleSurface(Object container) {return capsuleSurface(container,false);}
+    private static View capsuleSurface(Object container,boolean modern) {
+        if(miniSelected(container,modern)) {
             Object mini=Reflect.callMethod(container,"getMiniView");
             if(mini instanceof View view&&view.getWidth()>0&&view.getHeight()>0)return view;
         }
-        Object capsule=Reflect.callMethod(container,"f",Reflect.getObjectField(container,"l"));
+        Object capsule=Reflect.callMethod(container,"f",Reflect.getObjectField(container,modern?"m":"l"));
         return capsule instanceof View view?view:null;
     }
-    private static boolean miniSelected(Object container) {
+    private static boolean miniSelected(Object container) {return miniSelected(container,false);}
+    private static boolean miniSelected(Object container,boolean modern) {
+        if(modern)return Reflect.getObjectField(container,"n") instanceof Enum<?> state&&state.name().equals("MIN");
         if(container.getClass().getName().equals(BASE+"capsule.ui.view.CapsuleContainer")&&
             Reflect.getObjectField(container,"m") instanceof Enum<?> state)return state.name().equals("MIN");
         return Boolean.TRUE.equals(Reflect.callMethod(container,"j"));
@@ -427,13 +522,14 @@ final class CloudMorphHook {
         Object scene=request.builder;ClassLoader loader=request.loader;
         boolean normal=request.mode==Mode.NORMAL_OPEN||request.mode==Mode.NORMAL_CLOSE;
         boolean opening=request.mode==Mode.NORMAL_OPEN||request.mode==Mode.INSTANT_OPEN||request.mode==Mode.BLANK_OPEN;
-        Object window=cardless(request.mode)?null:Reflect.getObjectField(scene,normal?"j":"k");
+        Object window=cardless(request.mode)?null:request.window();
         Object root=window==null?null:Reflect.getObjectField(window,"g");
         ArrayList<Target> cards=new ArrayList<>();
         if(cardless(request.mode)) {
             // No card/window dependency for the first app-to-cloud entrance.
         } else if(normal) {
             Object container=root==null?null:Reflect.callMethod(root,"getCardContainer");
+            if(request.nativeTargets!=null&&container instanceof View list)positionNativeCard(list);
             if(container!=null)for(Object card:(List<?>)Reflect.callMethod(container,"getCardViews"))if(card instanceof View v)cards.add(new Target(v,v,false));
         } else {
             Object secondary=Reflect.getObjectField(window,"h");
@@ -446,7 +542,12 @@ final class CloudMorphHook {
             if(card!=null)cards.add(card);
         }
         View container=resolveContainer(request);
-        Object capsule=container==null?null:capsuleOnly(request.mode)?capsuleSurface(container,request):capsuleSurface(container);
+        Object capsule=container==null?null:capsuleOnly(request.mode)?capsuleSurface(container,request):capsuleSurface(container,request.nativeTargets!=null);
+        if(request.nativeTargets!=null&&capsule==null&&closingToCapsule(request.mode)){
+            var previous=lastCapsules.get(container);
+            View source=previous==null?null:previous.get();
+            if(source!=null&&source.isAttachedToWindow())capsule=source;
+        }
         // Removing the final service unbinds its CapsuleView before the native
         // CARD_DISAPPEAR graph starts. Its retained presentation and anchor own
         // dismissal; a live model is no longer a prerequisite for cleanup.
@@ -460,6 +561,7 @@ final class CloudMorphHook {
         ShadeHook.observed("cloud-morph-skip","no active capsule: "+scene.getClass().getName());return null;
     }
     private static View resolveContainer(Request request) {
+        if(request.nativeTargets!=null)return request.nativeTargets.container;
         Context context=(Context)Reflect.getObjectField(request.builder,"a");
         try {
             Class<?> manager=Reflect.findClass(BASE+"capsule.i",request.loader);
@@ -583,7 +685,7 @@ final class CloudMorphHook {
     static Frame cardFrame(View card,List<View> group,ClassLoader loader) {
         float[] xy=location(card);float dx=0,dy=0;
         HookConfig config=ShadeHook.snapshot();float density=card.getResources().getDisplayMetrics().density;
-        if(config.cloudCardPositionEnabled){
+        if(config.cloudCardPositionEnabled&&!(card.getParent() instanceof View parent&&Reflect.getAdditionalInstanceField(parent,"thunder.native-card-offset")!=null)){
             float left=xy[0],top=xy[1],right=left+card.getWidth(),bottom=top+card.getHeight();
             for(View peer:group){float[] at=location(peer);left=Math.min(left,at[0]);top=Math.min(top,at[1]);right=Math.max(right,at[0]+peer.getWidth());bottom=Math.max(bottom,at[1]+peer.getHeight());}
             var display=card.getResources().getDisplayMetrics();
@@ -593,7 +695,7 @@ final class CloudMorphHook {
         float radius;
         try {
             CloudHook.beginNativeCorners();
-            Object corners=Reflect.findClass(BASE+"util.c",loader).getDeclaredMethod("f").invoke(null);
+            Object corners=CloudHook.cornerDefaults(loader);
             radius=((Number)Reflect.callMethod(corners,"e")).floatValue();
         }catch(ReflectiveOperationException error){throw new IllegalStateException(error);}
         finally{CloudHook.endNativeCorners();}
@@ -612,11 +714,10 @@ final class CloudMorphHook {
         final CloudMorphSurface shared;
         final boolean cardTransition,widthOnlyHide,terminal;
         Frame current;
-        Surface(Target nativeTarget,Spec spec,Frame capsule,Mode mode,int index)throws ReflectiveOperationException {
+        Surface(Target nativeTarget,Spec spec,Frame capsule,Mode mode,int index,List<View> group,Frame leadExpanded) {
             view=nativeTarget==null?null:nativeTarget.view;owner=nativeTarget==null?null:nativeTarget.owner;this.capsule=capsule;this.index=index;
             cardTransition=!capsuleOnly(mode);
             terminal=mode==Mode.CARD_HIDE;
-            List<View> group=spec.cards.stream().map(Target::view).toList();
             expanded=view!=null?cardFrame(view,group,spec.loader):capsule;
             CloudMorphSurface stale=sessions.get(spec.container);
             if(stale!=null&&stale.disposed())sessions.remove(spec.container);
@@ -642,8 +743,7 @@ final class CloudMorphHook {
             Frame enter=entrance(capsule);
             Frame behind=expanded;
             if(index>0){
-                Frame first=cardFrame(spec.cards.get(0).view,group,spec.loader);
-                behind=new Frame(first.x+first.width*.02f,first.y+8f,first.width*.96f,first.height*.96f,expanded.radius,1);
+                behind=new Frame(leadExpanded.x+leadExpanded.width*.02f,leadExpanded.y+8f,leadExpanded.width*.96f,leadExpanded.height*.96f,expanded.radius,1);
             }
             start=previous!=null?previous:index>0?(spec.opening?behind:expanded):capsuleOnly(mode)?(mode==Mode.CAPSULE_ENTER?enter:capsule):spec.opening?capsule:expanded;
             // A delete can interrupt card contraction. Preserve all of that
@@ -676,6 +776,7 @@ final class CloudMorphHook {
         final ArrayList<Surface> surfaces=new ArrayList<>();
         final Map<ViewTreeObserver,Boolean> observers=new IdentityHashMap<>();
         final Runnable awaitLayout=this::awaitLayout;
+        final Runnable releaseTimeout=()->finish(true);
         final Object contentRevision=new Object();
         final Object window;
         final java.util.LinkedHashMap<String,Object[]> deferred=new java.util.LinkedHashMap<>();
@@ -691,8 +792,7 @@ final class CloudMorphHook {
             this.request=request;this.original=original;
             Object scene=Reflect.callMethod(request.builder,"f");
             appArrival=scene instanceof Enum<?> type&&(type.name().equals("APP_TO_CAPSULE")||type.name().equals("APP_TO_CAPSULE_WITH_NONE"));
-            boolean normal=request.mode==Mode.NORMAL_OPEN||request.mode==Mode.NORMAL_CLOSE;
-            window=request.mode==Mode.CARD_HIDE?dismissalWindow(request):capsuleOnly(request.mode)?request.builder:Reflect.getObjectField(request.builder,normal?"j":"k");
+            window=request.window();
             HookConfig config=ShadeHook.snapshot();duration=config.cloudAnimationDuration;curve=config.cloudAnimationCurve;bounce=config.cloudAnimationBounce;
             clock.setDuration(duration);clock.setInterpolator(LINEAR);
             clock.addUpdateListener(a -> {
@@ -716,8 +816,6 @@ final class CloudMorphHook {
         }
         void watchHosts() {
             if(cardless(request.mode))return;
-            boolean normal=request.mode==Mode.NORMAL_OPEN||request.mode==Mode.NORMAL_CLOSE;
-            Object window=Reflect.getObjectField(request.builder,normal?"j":"k");
             Object root=window==null?null:Reflect.getObjectField(window,"g");if(root instanceof View view)watch(view);
             Object secondary=Reflect.getObjectField(window,"h");
             if(secondary!=null&&Reflect.getObjectField(secondary,"r") instanceof View view)watch(view);
@@ -729,7 +827,7 @@ final class CloudMorphHook {
             boolean retainedClose=closingToCapsule(request.mode)&&retained!=null&&retained.current()!=null;
             if(!hiding(request.mode)&&!retainedClose&&!spec.capsule.isAttachedToWindow()){ShadeHook.observed("cloud-morph-block","capsule detached");return false;}
             watch(spec.container);
-            boolean useSourceAnchor=capsuleOnly(request.mode)||closingToCapsule(request.mode)&&miniSelected(spec.container);
+            boolean useSourceAnchor=capsuleOnly(request.mode)||closingToCapsule(request.mode)&&miniSelected(spec.container,request.nativeTargets!=null);
             if(useSourceAnchor)captureCapsule(spec.capsule,request.goal);
             Frame capsule=useSourceAnchor?capsuleAnchors.get(spec.capsule):capsuleAnchors.get(spec.container);
             if(capsule==null)capsule=capsuleAnchors.get(spec.capsule);
@@ -770,16 +868,14 @@ final class CloudMorphHook {
                 windowOwners.entrySet().removeIf(entry->entry.getValue()==spec.container&&entry.getKey()!=window);
                 windowOwners.put(window,spec.container);
             }
-            if(retained!=null&&request.mode!=Mode.CARD_HIDE)retained.retainCards(spec.cards.stream().skip(1).map(Target::view).toList());
-            if(spec.cards.isEmpty()) {
-                try{surfaces.add(new Surface(null,spec,capsule,request.mode,0));}
-                catch(ReflectiveOperationException error){throw new IllegalStateException(error);}
-            }
+            List<View> group=spec.cards.stream().map(Target::view).toList();
+            if(retained!=null&&request.mode!=Mode.CARD_HIDE)retained.retainCards(group.subList(Math.min(1,group.size()),group.size()));
+            if(spec.cards.isEmpty())surfaces.add(new Surface(null,spec,capsule,request.mode,0,group,null));
             for(Target target:spec.cards) {
                 Motion targetMotion=active.get(target.view);
                 if(targetMotion!=null&&targetMotion!=this)targetMotion.finish(true,true,true);
-                try {surfaces.add(new Surface(target,spec,capsule,request.mode,surfaces.size()));}
-                catch(ReflectiveOperationException error){throw new IllegalStateException("C17 visual geometry unavailable",error);}
+                surfaces.add(new Surface(target,spec,capsule,request.mode,surfaces.size(),group,
+                    surfaces.isEmpty()?null:surfaces.get(0).expanded));
             }
             for(Surface surface:surfaces) {
                 if(surface.view!=null){active.put(surface.view,this);watch(surface.view);}surface.acquire(spec.opening);
@@ -799,7 +895,12 @@ final class CloudMorphHook {
                     velocity=CloudVisibilityState.velocityForWidth(surface.start,surface.start,velocity);
                 surface.trajectory=createTrajectory(from,to,velocity,Math.max(1,Math.round(duration*span)),!appArrival&&continuing||surface.shared.capsuleEntryClosedHandoff(),0);
             }
-            started=true;clock.start();
+            started=true;
+            if(request.nativeTargets!=null){
+                long longest=Math.max(duration,original.getTotalDuration());
+                layoutHandler.postDelayed(releaseTimeout,Math.round(Math.min(3000L,longest)*ValueAnimator.getDurationScale())+250L);
+            }
+            clock.start();
             ShadeHook.observed("cloud-morph-geometry",Math.round(primary.start.width)+"x"+Math.round(primary.start.height)+" -> "+
                 Math.round(primary.target.width)+"x"+Math.round(primary.target.height));
             ShadeHook.resourceHit("cloud-continuous-morph");
@@ -811,7 +912,7 @@ final class CloudMorphHook {
             if(previous==null||previous==this)return;
             boolean sameWindow=previous.window==window&&!capsuleOnly(request.mode);
             if(sameWindow&&!spec.opening)deferred.putAll(previous.deferred);
-            if(sameWindow&&spec.opening&&!previous.spec.opening&&!previous.nativeEnded)previous.guardLateClose();
+            if(request.nativeTargets==null&&sameWindow&&spec.opening&&!previous.spec.opening&&!previous.nativeEnded)previous.guardLateClose();
             previous.finish(true,true,!sameWindow);
         }
         private void guardLateClose() {
@@ -861,12 +962,12 @@ final class CloudMorphHook {
             if(closed||!started)return;
             try {
                 if(!enabled()){finish(true);return;}
-                for(Surface surface:surfaces)if(surface.shared.disposed()){finish(true,true);return;}
+                for(Surface surface:surfaces)if(surface.shared.disposed()){finish(true,request.nativeTargets==null);return;}
                 // Several native roots can traverse after the same animation
                 // tick. Reassert hiding without replaying every peer's geometry,
                 // material and input-region work at an unchanged clock position.
                 if(progress==renderedProgress){
-                    for(Surface surface:surfaces)surface.shared.suppressNative();
+                    if(request.nativeTargets==null)for(Surface surface:surfaces)surface.shared.suppressNative();
                     return;
                 }
                 CloudMorphSurface batchRoot=surfaces.get(0).shared;
@@ -952,7 +1053,7 @@ final class CloudMorphHook {
             try {
                 if(!enabled()){finish(true);return;}
                 if(prepare())return;
-                if(++attempts>=32) {
+                if(++attempts>=(request.nativeTargets==null?32:3)) {
                     ShadeHook.observed("cloud-morph-skip","native target not available; host animation retained");
                     finish(true);return;
                 }
@@ -990,7 +1091,7 @@ final class CloudMorphHook {
         void finish(boolean cancelled,boolean superseded,boolean releaseWindow) {
             if(closed)return;
             ArrayList<int[]> visibility=new ArrayList<>();
-            for(Surface surface:surfaces)visibility.add(new int[]{surface.view==null?View.VISIBLE:surface.view.getVisibility(),surface.owner==null?View.VISIBLE:surface.owner.getVisibility()});
+            if(request.nativeTargets==null)for(Surface surface:surfaces)visibility.add(new int[]{surface.view==null?View.VISIBLE:surface.view.getVisibility(),surface.owner==null?View.VISIBLE:surface.owner.getVisibility()});
             if(!cancelled&&started){progress=1f;render();}
             if(closed)return;
             closed=true;running.remove(this);
@@ -998,19 +1099,27 @@ final class CloudMorphHook {
             releaseEntry(request.builder,false);
             if(spec!=null&&containerMotions.get(spec.container)==this)containerMotions.remove(spec.container);layoutHandler.removeCallbacks(awaitLayout);
             if(windows.get(window)==this)windows.remove(window);
+            layoutHandler.removeCallbacks(releaseTimeout);
             original.removeListener(this);clock.cancel();
             for(ViewTreeObserver observer:observers.keySet())if(observer.isAlive())observer.removeOnPreDrawListener(this);
             observers.clear();
             for(int i=0;i<surfaces.size();i++) {
                 Surface surface=surfaces.get(i);
                 if(active.get(surface.view)==this)active.remove(surface.view);
+                if(request.nativeTargets!=null)continue;
                 try {surface.restore(spec.opening,cancelled);}
                 catch(Throwable error){ShadeHook.frameworkFailure("cloud-morph-restore",error);}
                 finally {
                     if(surface.view!=null)surface.view.setVisibility(visibility.get(i)[0]);if(surface.owner!=null)surface.owner.setVisibility(visibility.get(i)[1]);
                 }
             }
-            if(!superseded&&(cancelled||!started&&!capsuleOnly(request.mode))){
+            if(!superseded&&request.nativeTargets!=null&&containerMotions.get(container)==null){
+                CloudMorphSurface shared=sessions.remove(container);
+                velocities.remove(container);
+                for(Surface surface:surfaces)if(surface.view!=null)velocities.remove(surface.view);
+                windowOwners.remove(window,container);
+                if(shared!=null)shared.dispose();
+            }else if(request.nativeTargets==null&&!superseded&&(cancelled||!started&&!capsuleOnly(request.mode))){
                 CloudMorphSurface shared=sessions.get(container);if(shared!=null)shared.dispose();
             }
             if(cancelled&&(!superseded||releaseWindow)){supersededCloses.remove(window);windowOwners.remove(window);}

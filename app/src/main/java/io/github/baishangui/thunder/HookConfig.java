@@ -44,7 +44,9 @@ final class HookConfig {
         volumeWidth = bounded(data,"volume_width",56,32,96);
         volumeHeight = bounded(data,"volume_height",240,80,400);
         volumeBar = new Area(data,"volume_bar");
-        volumePanel = new Area(data,"volume_panel");
+        Area storedPanel = new Area(data,"volume_panel");
+        volumePanel = effective ? new Area(volumeBar.blur,volumeBar.radius,volumeBar.tint,volumeBar.color,
+            storedPanel.cornerEnabled,storedPanel.corner) : storedPanel;
         enabled = data != null && data.getBoolean("enabled", true);
         revision = data == null ? -1 : data.getLong("revision", 0);
         hideGestureBar = data != null && data.getBoolean("gesture_bar_hidden", false);
@@ -131,7 +133,7 @@ final class HookConfig {
                 b.getBoolean("cloud_height_enabled") || b.getBoolean("cloud_corner_enabled") || b.getBoolean("cloud_app_color_strength_enabled") || !b.getBoolean("cloud_app_color",true));
             case "cloud_lock": return b.getBoolean("cloud_enabled",true) && (b.getInt("cloud_lock_style")!=0 || b.getBoolean("cloud_lock_corner_enabled") || (!b.containsKey("cloud_lock_corner_enabled") && b.getBoolean("cloud_card_corner_enabled")));
             case "cloud_notification": return b.getBoolean("cloud_enabled",true) && (active(b,"notification_card") || b.getBoolean("cloud_card_corner_enabled"));
-            case "volume": return active(b,"volume_bar") || active(b,"volume_panel") || b.getBoolean("volume_size") || b.getBoolean("volume_compact") || b.getBoolean("volume_liquid_entrance");
+            case "volume": return active(b,"volume_bar") || b.getBoolean("volume_panel_corner_enabled") || b.getBoolean("volume_size") || b.getBoolean("volume_compact") || b.getBoolean("volume_liquid_entrance");
             case "status_layout": return b.getBoolean("status_bar_margins") || b.getBoolean("status_bar_center_enabled") || b.getBoolean("status_bar_compress_clock");
             case "status_clock": return b.getBoolean("status_bar_clock");
             case "status_icons": return b.getInt("status_bar_icon_style")!=0 || b.getInt("status_bar_hidden_icons")!=0 || b.getBoolean("status_bar_stack_signals");
@@ -158,7 +160,7 @@ final class HookConfig {
                 case "status_clock": prefixes=new String[]{"status_bar_clock"};break;
                 case "status_icons": prefixes=new String[]{"status_bar_stack_signals"};b.putInt("status_bar_icon_style",0);b.putInt("status_bar_hidden_icons",0);break;
                 case "gesture": prefixes=new String[]{"gesture_"};break;
-                case "cloud": prefixes=new String[]{"cloud_blur","cloud_tint","cloud_height_enabled","cloud_corner_enabled","cloud_card_"};
+                case "cloud": prefixes=new String[]{"cloud_blur","cloud_tint","cloud_height_enabled","cloud_corner_enabled","cloud_card_","cloud_animation_enabled"};
                     b.putBoolean("cloud_app_color",true);b.putBoolean("cloud_app_color_strength_enabled",false);break;
                 case "cloud_lock": prefixes=new String[]{"cloud_lock_"};b.putInt("cloud_lock_style",0);break;
                 default: prefixes=new String[]{group+"_"};

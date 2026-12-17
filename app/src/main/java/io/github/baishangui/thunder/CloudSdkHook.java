@@ -31,11 +31,13 @@ final class CloudSdkHook {
 
     static synchronized void install(ClassLoader loader) {
         if(installed.containsKey(loader))return;
-        Reflect.findClass("g7.f2",loader);
-        installed.put(loader,true);
+        boolean modern=Reflect.hasClass("n7.m2",loader)&&Reflect.hasClass("n7.h5",loader);
+        Class<?> chrome=Reflect.findClass(modern?"n7.m2":"g7.f2",loader);
+        Class<?> lightType=Reflect.findClass(modern?"a8.e0":"t7.e0",loader);
+        installed.put(loader,modern);
         // ModularCardChrome.s0 feeds three separate consumers: content outline,
         // sj stroke and COE shader e1. Its radius is dp (the plugin Triple is px).
-        bind("corner-style",() -> Api102Runtime.findAndHookMethod("g7.f2",loader,"s0",boolean.class,new HookCallback() {
+        bind("corner-style",() -> Api102Runtime.findAndHookMethod(chrome,"s0",boolean.class,new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
                 if(p.hasThrowable()||p.getResult()==null||!expandedCloud(p.thisObject))return;
                 geometry.putIfAbsent(p.thisObject,false);
@@ -43,13 +45,13 @@ final class CloudSdkHook {
                 p.setResult(style(p.thisObject,p.getResult()));
             }
         }));
-        bind("outline-mode",() -> Api102Runtime.findAndHookMethod("g7.f2",loader,"c0",boolean.class,new HookCallback() {
+        bind("outline-mode",() -> Api102Runtime.findAndHookMethod(chrome,"c0",boolean.class,new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 Reflect.setAdditionalInstanceField(p.thisObject,"thunder.sdk-outline-mode",p.args[0]);
             }
         }));
-        bind("expanded-geometry",() -> Api102Runtime.findAndHookMethod("g7.f2",loader,"w0",
-            "com.oplus.ule.lite.components.o1",boolean.class,new HookCallback() {
+        bind("expanded-geometry",() -> Api102Runtime.findAndHookMethod(chrome,"w0",
+            modern?"com.oplus.ule.lite.components.p1":"com.oplus.ule.lite.components.o1",boolean.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     Object light=Reflect.getObjectField(p.thisObject,"l");
                     if(light!=null)Reflect.setAdditionalInstanceField(light,"thunder.sdk-chrome",new WeakReference<>(p.thisObject));
@@ -61,7 +63,7 @@ final class CloudSdkHook {
                 }
             }));
         // The newer light-effect backend bypasses s0 and caches its own j5.
-        bind("light-corner-style",() -> Api102Runtime.findAndHookMethod("t7.e0",loader,"K0",new HookCallback() {
+        bind("light-corner-style",() -> Api102Runtime.findAndHookMethod(lightType,"K0",new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
                 Object ref=Reflect.getAdditionalInstanceField(p.thisObject,"thunder.sdk-chrome");
                 Object card=ref instanceof WeakReference<?>?((WeakReference<?>)ref).get():null;
@@ -70,8 +72,8 @@ final class CloudSdkHook {
         }));
         // L rebuilds only the SDK's cardBackground plane. Text, artwork and
         // controls belong to other planes and must retain their native opacity.
-        bind("card-background",() -> Api102Runtime.findAndHookMethod("g7.f2",loader,"L",
-            "com.oplus.ule.lite.components.s1",boolean.class,new HookCallback() {
+        bind("card-background",() -> Api102Runtime.findAndHookMethod(chrome,"L",
+            modern?"com.oplus.ule.lite.components.u1":"com.oplus.ule.lite.components.s1",boolean.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) { restore(p.thisObject); }
                 @Override protected void afterHookedMethod(Param p) {
                     if(p.hasThrowable())return;
@@ -86,7 +88,7 @@ final class CloudSdkHook {
             }));
         // FlowingBackgroundView replaces Paint alpha twice in onDraw. Scale
         // those original animation values, not the alpha of the whole card.
-        bind("flowing-color",() -> Api102Runtime.findAndHookMethod("e7.a4",loader,"onDraw",
+        bind("flowing-color",() -> Api102Runtime.findAndHookMethod(modern?"l7.b4":"e7.a4",loader,"onDraw",
             android.graphics.Canvas.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     flowing.put((View)p.thisObject,true);
@@ -104,9 +106,9 @@ final class CloudSdkHook {
                     }
                 }
             }));
-        bind("background-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass("g7.f2",loader),"L","f1","l0"));
-        bind("geometry-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass("g7.f2",loader),"c0","e1","h1","t0","w0"));
-        bind("light-geometry-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass("t7.e0",loader),"c0","g0"));
+        bind("background-deopt",() -> Api102Runtime.deoptimizeCallers(chrome,"L",modern?"g1":"f1","l0"));
+        bind("geometry-deopt",() -> Api102Runtime.deoptimizeCallers(chrome,"c0",modern?"f1":"e1",modern?"i1":"h1","t0","w0"));
+        bind("light-geometry-deopt",() -> Api102Runtime.deoptimizeCallers(lightType,"c0","g0"));
     }
     private static boolean expandedCloud(Object card) {
         if(Reflect.getObjectField(card,"n")==null||CloudLockHook.inNativeCapsule((View)Reflect.getObjectField(card,"b")))return false;
@@ -139,19 +141,20 @@ final class CloudSdkHook {
         refreshGeometry(card);geometry.put(card,active);
     }
     private static void refreshGeometry(Object card) {
+        boolean modern=Boolean.TRUE.equals(installed.get(card.getClass().getClassLoader()));
         Object mode=Reflect.getAdditionalInstanceField(card,"thunder.sdk-outline-mode");
         Reflect.callMethod(card,"c0",mode instanceof Boolean?mode:true);
-        if(Reflect.getObjectField(card,"o")!=null)Reflect.callMethod(card,"e1");
+        if(Reflect.getObjectField(card,"o")!=null)Reflect.callMethod(card,modern?"f1":"e1");
         Object corners=Reflect.callMethod(card,"s0",true);
         View stroke=(View)Reflect.getObjectField(card,"k");
         Drawable drawable=stroke==null?null:stroke.getBackground();
-        if(drawable!=null&&drawable.getClass().getName().equals("e7.sj"))
+        if(drawable!=null&&drawable.getClass().getName().equals(modern?"l7.hk":"e7.sj"))
             Reflect.callMethod(drawable,"e",Reflect.callMethod(corners,"a"),Reflect.callMethod(corners,"c"),Reflect.callMethod(corners,"b"));
         Object light=Reflect.getObjectField(card,"l");
         if(light!=null) {
             Object lightCorners=Reflect.callMethod(light,"K0");
             if(lightCorners!=null) {
-                Class<?> util=Reflect.findClass("g7.j4",card.getClass().getClassLoader());
+                Class<?> util=Reflect.findClass(modern?"n7.h5":"g7.j4",card.getClass().getClassLoader());
                 for(String field:new String[]{"a","b"}) {
                     View view=(View)Reflect.getObjectField(light,field);
                     // Use the native outline installer so smoothing/type stays intact.
@@ -205,10 +208,10 @@ final class CloudSdkHook {
         for(Object card:shapes)try {refreshGeometryIfNeeded(card);}
         catch(Throwable error){ShadeHook.frameworkFailure("cloud-sdk-refresh-geometry",error);}
         ArrayList<Object> current;synchronized(cards){current=new ArrayList<>(cards.keySet());}
-        for(Object card:current) {
+        for(Object card:current)try {
             Object saved=Reflect.getAdditionalInstanceField(card,"thunder.sdk-fill");
             if(saved instanceof Fill)apply((Fill)saved,ShadeHook.snapshot(),card);
-        }
+        }catch(Throwable error){ShadeHook.frameworkFailure("cloud-sdk-refresh-fill",error);}
         ArrayList<View> animations;synchronized(flowing){animations=new ArrayList<>(flowing.keySet());}
         for(View view:animations)view.invalidate();
     }

@@ -31,7 +31,7 @@ class VolumeSettingsTest {
         }
         assertEquals(80, HookConfig(Bundle().apply { putInt("volume_height", 79) }).volumeHeight)
     }
-    @Test fun sharedBarAndButtonsRoundTripWithIndependentPanel() {
+    @Test fun sharedMaterialPreservesLegacyPanelDataAndIndependentCorners() {
         val volume=VolumeSettings(true,76,320,true,
             Area(true,150,true,0x40557799,true,18),
             Area(true,90,true,0x88994433.toInt(),true,32))
@@ -41,7 +41,10 @@ class VolumeSettingsTest {
         val c=HookConfig(s.bundle())
         assertTrue(c.volumeCompact);assertTrue(c.volumeSize)
         assertEquals(76,c.volumeWidth);assertEquals(320,c.volumeHeight)
-        assertEquals(150,c.volumeBar.radius);assertEquals(90,c.volumePanel.radius)
+        assertEquals(150,c.volumeBar.radius);assertEquals(150,c.volumePanel.radius)
+        assertEquals(c.volumeBar.color,c.volumePanel.color)
+        assertEquals(c.volumeBar.blur,c.volumePanel.blur)
+        assertEquals(c.volumeBar.tint,c.volumePanel.tint)
         assertEquals(18,c.volumeBar.corner);assertEquals(32,c.volumePanel.corner)
         assertFalse(c.qsCards.tint);assertFalse(c.banner.tint)
     }

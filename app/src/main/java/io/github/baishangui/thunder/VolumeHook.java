@@ -40,6 +40,9 @@ final class VolumeHook {
     private static Class<?> panelFillType;
 
     static void install(ClassLoader loader) {
+        boolean modern=Reflect.hasClass(MATERIAL+"VolumeBgBlurHost",loader);
+        String expand=modern?"performPanelExpand":"expandPanel";
+        String hostField=modern?"host":"deps";
         bind("smooth-panel",()->{
             try {panelClipBuilder=Reflect.findClass(MATERIAL+"OplusVolumeShapePathHelper",loader).getMethod(
                     "buildClipPath",Path.class,Rect.class,float.class,float.class,boolean.class);}
@@ -71,9 +74,7 @@ final class VolumeHook {
                     p.setResult((panel==null?dp(button,c.volumeWidth):panel.barWidth())/2f);
             }
         });
-        // Never cancel either expandPanel method. mExpanded, controller flags, row adapter,
-        // PanelTransitionSession, spring interpolators and interruption handoff remain native.
-        hook(loader,BASE+"view.OplusVolumeDialogView",new String[]{"expandPanel"},new HookCallback() {
+        hook(loader,BASE+"view.OplusVolumeDialogView",new String[]{expand},new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 if(panels.containsKey(p.thisObject))return;
                 HookConfig c=ShadeHook.snapshot();
@@ -189,16 +190,16 @@ final class VolumeHook {
                 }
             });
         }
-        hook(loader,MATERIAL+"VolumePlatformBlurHostHelper",new String[]{"mountPanelBackground","createPanelBackgroundIfNeeded"},new HookCallback() {
+        hook(loader,MATERIAL+"VolumePlatformBlurHostHelper",new String[]{"mountPanelBackground",modern?"initPanelOnAttach":"createPanelBackgroundIfNeeded"},new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
-                Object dialog=Reflect.getObjectField(Reflect.getObjectField(p.thisObject,"deps"),"this$0");
+                Object dialog=Reflect.getObjectField(Reflect.getObjectField(p.thisObject,hostField),"this$0");
                 Compact panel=panels.get(dialog);if(panel!=null)panel.mount();
             }
         });
         // Fallback for detached/replaced holders and vendor animation-disabled paths.
         hook(loader,MATERIAL+"VolumePlatformBlurHostHelper",new String[]{"applyBarPanelBottomProgress"},new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
-                Object dialog=Reflect.getObjectField(Reflect.getObjectField(p.thisObject,"deps"),"this$0");
+                Object dialog=Reflect.getObjectField(Reflect.getObjectField(p.thisObject,hostField),"this$0");
                 Compact panel=panels.get(dialog);
                 if(panel!=null) {
                     panel.backgroundProgress=((Number)p.args[0]).floatValue();
@@ -344,6 +345,16 @@ final class VolumeHook {
                 if(!color.equals(Reflect.callMethod(backend,"getPlaceHolderColor")))Reflect.callMethod(backend,"setPlaceHolderColor",color);
             }
         });
+        hook(loader,MATERIAL+"VolumeBlurConfigWriter",new String[]{"writePanelPlatform"},new HookCallback() {
+            @Override protected void beforeHookedMethod(Param p) {
+                HookConfig config=ShadeHook.snapshot();
+                if(!config.enabled||!HookConfig.styleEnabled(config.styleData,"volume")||p.args.length!=4)return;
+                Object ref=Reflect.getAdditionalInstanceField(p.args[0],"volume.host");
+                View host=ref instanceof WeakReference<?> link?(View)link.get():null;
+                Reflect.callMethod(p.thisObject,"writeBarPlatform",p.args[0],p.args[1],p.args[2],0f,host);
+                p.setResult(null);
+            }
+        });
         hook(loader,MATERIAL+"VolumeBlurConfigWriter",new String[]{"writeSideAccessoryPlatform"},new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 if(p.args.length==5&&Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(p.args[4],"volume.shortcut"))) {
@@ -355,14 +366,15 @@ final class VolumeHook {
         });
         bind("material-animation-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(MATERIAL+"VolumeBlurManager",loader),
                 "applyVolumeBarPanelBottomAmount","applyVolumeBarProgressMixColors","applySettingsButtonMixColors",
-                "applyPlatformBlurMixAfterConfigWrite","syncVolumeBarPlatformLightBounds","syncVolumeBarProgressCorner"));
+                "applyPlatformBlurMixAfterConfigWrite","syncVolumeBarPlatformLightBounds","syncVolumeBarProgressCorner",
+                "getVolumePanelBackground","refreshVolumePlatformMixColors"));
         bind("material-fallback-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(
             "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable",loader),"draw"));
         // These small native getters are called by ART-compiled animation code.
-        bind("button-animation-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"view.OplusVolumeDialogView",loader),"startBtnThickAnim","expandPanel","showOrHideAnimation"));
+        bind("button-animation-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"view.OplusVolumeDialogView",loader),"startBtnThickAnim",expand,"showOrHideAnimation"));
         bind("animation-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"anim.VolumeItemAnimator",loader),"animateAddImpl","animateMoveImpl","runPendingAnimations"));
         bind("shortcut-palette-deopt",()->Api102Runtime.deoptimizeCallers(Reflect.findClass("com.oplus.systemui.plugins.qs.customize.view.tile.OplusQSThreeStageLayout",loader),"tintIconColor","selectSegmentAt","setTranslationXAndScale","executeScaleAnimatorAt"));
-        bind("liquid-entrance",()->VolumeLiquidEntrance.install(loader));
+        bind("liquid-entrance",()->VolumeLiquidEntrance.install(loader,modern));
     }
 
     private static Drawable material(Drawable original,Context context,String role,View host,ClassLoader loader) throws Throwable {

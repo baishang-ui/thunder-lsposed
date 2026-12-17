@@ -15,6 +15,7 @@ public final class ValueAnimator extends Animator {
     public void setCurrentPlayTime(long time){playTime=time;if(time==0)value=from;}
     public long getCurrentPlayTime(){return playTime;}
     public long getDuration(){return duration;}
+    @Override public long getTotalDuration(){return duration+getStartDelay();}
     public static ValueAnimator ofFloat(float... values){ValueAnimator a=new ValueAnimator();a.from=values[0];a.to=values[values.length-1];return a;}
     public ValueAnimator setDuration(long v){duration=v;return this;}
     public void setInterpolator(PathInterpolator v){interpolator=v;}

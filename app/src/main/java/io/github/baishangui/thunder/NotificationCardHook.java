@@ -104,7 +104,7 @@ final class NotificationCardHook {
             scope.set(field,radius*roundness);
         }
         scope.set("cornerRadius",radius);
-        float weight=cloud?CloudCornerGeometry.WEIGHT:smoothPanel?3f:qs?QsCornerHook.blurWeight(shape):0f;
+        float weight=cloud?CloudCornerGeometry.WEIGHT:smoothPanel?3f:qs?QsCornerHook.SMOOTH_WEIGHT:0f;
         // Native volume geometry owns its deforming smooth shape and press outline.
         if(volumeRadius==null)scope.set("pathProvider",shape);
         // Offset panel bounds require the backend's local smooth geometry. A view-space
@@ -116,7 +116,7 @@ final class NotificationCardHook {
         }
         Object corners=Reflect.getObjectField(blur,"gradientStrokeCornerParam");
         if(corners!=null)scope.set("gradientStrokeCornerParam",Reflect.newInstance(corners.getClass(),
-            qs||smoothPanel||cloud?QsCornerHook.smoothCornerType(Reflect.callMethod(corners,"getType"),smoothPanel?blur:shape):Reflect.callMethod(corners,"getType"),
+            qs||smoothPanel||cloud?QsCornerHook.smoothCornerType(Reflect.callMethod(corners,"getType")):Reflect.callMethod(corners,"getType"),
             radius,qs||smoothPanel||cloud?weight:Reflect.callMethod(corners,"getWeight")));
     }
     static void install(ClassLoader loader) {

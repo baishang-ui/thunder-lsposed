@@ -42,6 +42,10 @@ final class Reflect {
         try { return Class.forName(name, false, loader); }
         catch (ClassNotFoundException e) { throw new IllegalStateException(name,e); }
     }
+    static boolean hasClass(String name, ClassLoader loader) {
+        try { Class.forName(name, false, loader); return true; }
+        catch (ClassNotFoundException | LinkageError unavailable) { return false; }
+    }
     private static Field field(Object object,String name) {
         Class<?> type=object.getClass();
         Map<String,Field> fields=members.get(type).fields;

@@ -16,6 +16,10 @@ import java.util.WeakHashMap;
 /** C17 plugin hooks are registered in the plugin's actual ClassLoader before it creates views. */
 final class CloudHook {
     private static final String BASE="com.oplus.systemui.plugins.seedling.";
+    static final String R8="com.oplus.systemui.plugins.r8.";
+    private static final String OVERLAY=BASE+"card.ui.view.CardGradientOverlayView";
+    private static final String LEGACY_OUTLINE="com.oplus.systemui.plugins.common.util.j";
+    private static final String HIDDEN_CARD="thunder.cloud-hidden-background";
     private static final Map<ClassLoader,Boolean> installed=Collections.synchronizedMap(new WeakHashMap<>());
     private static final ThreadLocal<Integer> geometryRead=ThreadLocal.withInitial(() -> 0);
     private static final Map<View,Boolean> outlines=Collections.synchronizedMap(new WeakHashMap<>());
@@ -30,13 +34,20 @@ final class CloudHook {
     private static final View.OnLayoutChangeListener capsuleGeometry=(view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
         if(right-left==oldRight-oldLeft&&bottom-top==oldBottom-oldTop)return;
         HookConfig config=ShadeHook.snapshot();CapsuleState state=capsules.get(view);
-        if(state!=null&&config.enabled&&config.cloud)
+        if(state!=null&&config.enabled&&config.scopedCloud("cloud"))try {
             applyCapsuleCorners(view,config.cloudArea,state.manager);
+        } catch(Throwable error) {
+            ShadeHook.frameworkFailure("cloud-capsule-layout",error);
+            try {releaseCapsule(view);}catch(Throwable restore){ShadeHook.frameworkFailure("cloud-capsule-restore",restore);}
+        }
     };
     private static final class SharedBackground {
         final Object factory;
-        final java.lang.ref.WeakReference<Object> manager;
-        SharedBackground(Object f,Object m){factory=f;manager=new java.lang.ref.WeakReference<>(m);}
+        final java.lang.ref.WeakReference<Object> manager,overlay;
+        SharedBackground(Object factory,Object manager,Object overlay){
+            this.factory=factory;this.manager=new java.lang.ref.WeakReference<>(manager);
+            this.overlay=new java.lang.ref.WeakReference<>(overlay);
+        }
     }
     private static final class CapsuleState {
         final Drawable background,foreground;
@@ -98,11 +109,20 @@ final class CloudHook {
         if(installed.containsKey(loader))return;
         // Do not mark an unrelated/host loader as installed after failed resolution.
         Reflect.findClass(BASE+"capsule.ui.view.CapsuleContainer",loader);
-        installed.put(loader,true);
-        CloudMorphHook.install(loader);
+        boolean modern=Reflect.hasClass(OVERLAY,loader);
+        String outlineClass=modern?R8+"bg1":LEGACY_OUTLINE;
+        String outlineUtil=modern?R8+"cg1":"com.oplus.systemui.plugins.common.util.k";
+        String managerField=modern?"d":"c";
+        if(modern){
+            Reflect.findClass(outlineClass,loader);
+            Reflect.findClass(outlineUtil,loader);
+            Reflect.findClass(R8+"tj",loader);
+        }
+        installed.put(loader,modern);
+        CloudMorphHook.install(loader,modern);
         CloudSdkHook.watch(loader);
-        CloudTemplateHook.install(loader);
-        bind(loader,"corner-config",() -> {
+        CloudTemplateHook.install(loader,modern);
+        if(!modern)bind(loader,"corner-config",() -> {
             final java.lang.reflect.Field companionField;
             try {companionField=Reflect.findClass(BASE+"plugin.ContextHandler",loader).getField("Companion");}
             catch(ReflectiveOperationException error){throw new IllegalStateException("Plugin context unavailable",error);}
@@ -122,7 +142,7 @@ final class CloudHook {
                 }
             });
         });
-        bind(loader,"cached-outline",() -> Api102Runtime.findAndHookMethod("com.oplus.systemui.plugins.common.util.j",loader,"getOutline",View.class,Outline.class,new HookCallback() {
+        bind(loader,"cached-outline",() -> Api102Runtime.findAndHookMethod(outlineClass,loader,"getOutline",View.class,Outline.class,new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 if(!(p.args[0] instanceof View))return;
                 View view=(View)p.args[0];
@@ -151,12 +171,12 @@ final class CloudHook {
         // k.c creates a NEW Triple and divides radius by animation scale. Preserve
         // both its native baseline and scale; overwriting getOutline with raw dp
         // breaks animated clipping and loses the baseline when custom corners stop.
-        bind(loader,"outline-scale",() -> Api102Runtime.findAndHookMethod("com.oplus.systemui.plugins.common.util.k",loader,"c",
+        bind(loader,"outline-scale",() -> Api102Runtime.findAndHookMethod(outlineUtil,loader,"c",
             View.class,android.graphics.Rect.class,float.class,"kotlin.Triple",int.class,new HookCallback() {
                 @Override protected void afterHookedMethod(Param p) {
                     if(p.hasThrowable()||!(p.args[0] instanceof View))return;
                     View view=(View)p.args[0];Object provider=view.getOutlineProvider();
-                    if(provider==null||!provider.getClass().getName().equals("com.oplus.systemui.plugins.common.util.j"))return;
+                    if(provider==null||!provider.getClass().getName().equals(outlineClass))return;
                     float scale=((Number)p.args[2]).floatValue();
                     if((((Number)p.args[4]).intValue()&8)!=0||scale<=0f)scale=1f;
                     Object nativeConfig=nativeCorners(p.args[3]);
@@ -166,7 +186,8 @@ final class CloudHook {
                     Reflect.setAdditionalInstanceField(provider,"thunder.cloud-corner-scale",1f/scale);
                 }
             }));
-        bind(loader,"press-corners",() -> Api102Runtime.findAndHookMethod(BASE+"card.ui.view.k",loader,"b",
+        String pressClass=modern?R8+"rg1":BASE+"card.ui.view.k";
+        bind(loader,"press-corners",() -> Api102Runtime.findAndHookMethod(pressClass,loader,"b",
             android.graphics.Canvas.class,int.class,int.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     Object saved=Reflect.getObjectField(p.thisObject,"b");
@@ -184,24 +205,36 @@ final class CloudHook {
             }));
         // C17 BackgroundUtils is also called by InstantContainer for lock-screen content,
         // including its deferred layout path. Apply after every background recreation.
-        bind(loader,"shared-background",() -> Api102Runtime.findAndHookMethod("com.heytap.log.nx.obus.a",loader,"b",
-            View.class,"com.oplus.view.ViewRootManager",new HookCallback() {
+        HookCallback backgroundCallback=new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p) {
                     if(p.args[0] instanceof View) {
-                        View view=(View)p.args[0];restoreFallbackOutline(view);
+                        View view=(View)p.args[0];
+                        if(CloudMorphHook.ownsOutline(view.getOutlineProvider())){p.setObjectExtra("morph",true);return;}
+                        restoreFallbackOutline(view);
                         if(CloudLockHook.inNativeCapsule(view)){beginNativeCorners();p.setObjectExtra("native-capsule",true);}
                     }
                 }
                 @Override protected void afterHookedMethod(Param p) {
                     if(Boolean.TRUE.equals(p.getObjectExtra("native-capsule")))endNativeCorners();
-                    if(p.hasThrowable()||!(p.args[0] instanceof View))return;
+                    if(p.hasThrowable()||p.getObjectExtra("morph")!=null||!(p.args[0] instanceof View))return;
                     View view=(View)p.args[0];Object manager=p.args[1];
-                    shared.put(view,new SharedBackground(p.thisObject,manager));
+                    View overlay=modern?(View)p.args[2]:null;
+                    shared.put(view,new SharedBackground(p.thisObject,manager,overlay));
                     HookConfig c=ShadeHook.snapshot();if(!c.enabled||!c.cloud)return;
-                    applyCard(view,manager,cardArea(view,c));
+                    HookConfig.Area area=cardArea(view,c);
+                    applyCard(view,manager,area);
+                    if(overlay!=null){
+                        trackGradients(overlay.getBackground(),view);
+                        if(area.cornerEnabled)round(overlay.getBackground(),area.corner*view.getResources().getDisplayMetrics().density);
+                        overlay.invalidate();
+                    }
                     ShadeHook.resourceHit("cloud-shared-background");
                 }
-            }));
+            };
+        bind(loader,"shared-background",() -> {
+            if(modern)Api102Runtime.findAndHookMethod(R8+"t41",loader,"l",View.class,"com.oplus.view.ViewRootManager",OVERLAY,backgroundCallback);
+            else Api102Runtime.findAndHookMethod("com.heytap.log.nx.obus.a",loader,"b",View.class,"com.oplus.view.ViewRootManager",backgroundCallback);
+        });
         bind(loader,"capsule-height",() -> Api102Runtime.findAndHookMethod(BASE+"capsule.ui.view.CapsuleContainer",loader,"getDefaultMaxHeight",new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
                 HookConfig c=ShadeHook.snapshot();if(p.hasThrowable()||!c.enabled||!c.cloud||!c.cloudHeightEnabled)return;
@@ -216,7 +249,7 @@ final class CloudHook {
                     View view=(View)p.thisObject;
                     CapsuleState state=trackCapsule(view);
                     if("onFinishInflate".equals(method)) {
-                        HookConfig c=ShadeHook.snapshot();if(c.enabled&&c.cloud)applyCapsuleCorners(view,c.cloudArea,null);
+                        HookConfig c=ShadeHook.snapshot();if(c.enabled&&c.scopedCloud("cloud"))applyCapsuleCorners(view,c.cloudArea,null);
                     } else applyCapsule(view,state,ShadeHook.snapshot());
                 }
             }));
@@ -233,14 +266,14 @@ final class CloudHook {
                 if(p.hasThrowable()||!(Reflect.callMethod(p.thisObject,"getMiniView") instanceof View view))return;
                 trackCapsule(view);
                 view.removeOnAttachStateChangeListener(miniAttachment);view.addOnAttachStateChangeListener(miniAttachment);
-                HookConfig c=ShadeHook.snapshot();if(c.enabled&&c.cloud)applyCapsuleCorners(view,c.cloudArea,null);
+                HookConfig c=ShadeHook.snapshot();if(c.enabled&&c.scopedCloud("cloud"))applyCapsuleCorners(view,c.cloudArea,null);
             }
         }));
         // Firmware reapplies drawable bounds while the capsule changes width.
         bind(loader,"capsule-bounds",() -> Api102Runtime.findAndHookMethod(BASE+"capsule.ui.view.CapsuleView",loader,"setCapsuleDrawableWidth",int.class,new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
                 HookConfig c=ShadeHook.snapshot();
-                if(!p.hasThrowable()&&c.enabled&&c.cloud){
+                if(!p.hasThrowable()&&c.enabled&&c.scopedCloud("cloud")){
                     View view=(View)p.thisObject;CapsuleState state=capsules.get(view);
                     applyCapsuleCorners(view,c.cloudArea,state==null?null:state.manager);
                 }
@@ -252,7 +285,8 @@ final class CloudHook {
                     if(p.hasThrowable())return;
                     HookConfig c=ShadeHook.snapshot();if(!c.enabled||!c.cloud)return;
                     View view=(View)p.thisObject;
-                    Object manager=Reflect.getObjectField(view,"c");
+                    if(modern&&shared.containsKey(view))return;
+                    Object manager=Reflect.getObjectField(view,managerField);
                     applyCard(view,manager,cardArea(view,c));
                     ShadeHook.observed("cloud-card","corner="+(c.cloudCardArea.cornerEnabled?c.cloudCardArea.corner:"system")+"dp radius="+(c.cloudCardArea.blur?c.cloudCardArea.radius:"system")+" ARGB="+(c.cloudCardArea.tint?Integer.toHexString(c.cloudCardArea.color):"system"));
                 }
@@ -262,28 +296,50 @@ final class CloudHook {
                 else Api102Runtime.findAndHookMethod(BASE+"card.ui.view.CardBackgroundView",loader,method,callback);
             });
         }
-        bind(loader,"card-gradient",() -> Api102Runtime.findAndHookMethod(BASE+"util.d",loader,"draw",android.graphics.Canvas.class,new HookCallback() {
+        bind(loader,"card-gradient",() -> Api102Runtime.findAndHookMethod(modern?R8+"cp":BASE+"util.d",loader,"draw",android.graphics.Canvas.class,new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 if(Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(p.thisObject,"thunder.cloud-capsule-decoration")))return;
                 HookConfig c=ShadeHook.snapshot();
                 java.lang.ref.WeakReference<View> ref=gradients.get(p.thisObject);
                 View owner=ref==null?null:ref.get();
+                if(modern&&owner==null)return;
                 HookConfig.Area area=owner==null?c.cloudCardArea:cardArea(owner,c);
                 if(c.enabled&&c.cloud&&area.tint)p.setResult(null);
             }
         }));
         bind(loader,"card-alpha",() -> Api102Runtime.findAndHookMethod(BASE+"card.ui.view.CardBackgroundView",loader,"setBlurRadiusFollowAlpha",float.class,new HookCallback() {
+            @Override protected void beforeHookedMethod(Param p) {
+                if(modern&&Reflect.getAdditionalInstanceField(p.thisObject,HIDDEN_CARD)!=null){
+                    p.setObjectExtra(HIDDEN_CARD,true);p.setResult(null);
+                }
+            }
             @Override protected void afterHookedMethod(Param p) {
+                if(p.getObjectExtra(HIDDEN_CARD)!=null)return;
                 HookConfig c=ShadeHook.snapshot();if(p.hasThrowable()||!c.enabled||!c.cloud)return;
+                if(!c.cloudCardArea.blur&&!c.cloudLockArea.blur&&!c.cloudNotificationArea().blur)return;
                 HookConfig.Area area=cardArea((View)p.thisObject,c);if(!area.blur)return;
-                Object manager=Reflect.getObjectField(p.thisObject,"c");if(manager==null)return;
+                Object manager=Reflect.getObjectField(p.thisObject,managerField);if(manager==null)return;
                 float alpha=Math.max(0f,Math.min(1f,((Number)p.args[0]).floatValue()));
                 Reflect.callMethod(manager,"setBlurRadius",(int)(area.radius*alpha));
                 ShadeHook.resourceHit("cloud-card-blur");
             }
         }));
-        for(String type:new String[]{"com.oplus.systemui.plugins.common.util.k",BASE+"card.ui.view.k"})
-            bind(loader,"geometry-deopt-"+type,() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(type,loader),type.endsWith("view.k")?"b":"c"));
+        if(modern)bind(loader,"card-alpha-deopt",()->Api102Runtime.deoptimizeCallers(
+            Reflect.findClass(BASE+"card.ui.view.CardView",loader),"setAlpha","k"));
+        for(String type:new String[]{outlineUtil,pressClass})
+            bind(loader,"geometry-deopt-"+type,() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(type,loader),type.equals(pressClass)?"b":"c"));
+    }
+    static View hideCardMaterial(View card,Object owner){
+        if(!(Reflect.callMethod(card,"getBgView") instanceof View background))return null;
+        Reflect.callMethod(background,"setBlurRadiusFollowAlpha",0f);
+        Reflect.setAdditionalInstanceField(background,HIDDEN_CARD,new java.lang.ref.WeakReference<>(owner));
+        return background;
+    }
+    static void restoreCardMaterial(View card,View background,Object owner){
+        if(!(Reflect.getAdditionalInstanceField(background,HIDDEN_CARD) instanceof java.lang.ref.WeakReference<?> ref)||ref.get()!=owner)return;
+        Reflect.removeAdditionalInstanceField(background,HIDDEN_CARD);
+        if(background.isAttachedToWindow()&&background.getBackground()!=null)
+            Reflect.callMethod(background,"setBlurRadiusFollowAlpha",card.getAlpha());
     }
     private static Object nativeCorners(Object corners) {
         Object original=Reflect.getAdditionalInstanceField(corners,"thunder.native-corners");
@@ -323,10 +379,11 @@ final class CloudHook {
         applyCorners(view,area,!nativeBlur);
     }
     static HookConfig.Area cardArea(View view,HookConfig c) {
-        if(c.styleData.containsKey("style_cloud")&&"cloud_notification".equals(CloudLockHook.scope(view)))return c.cloudNotificationArea();
-        if(c.styleData.containsKey("style_cloud")&&CloudLockHook.keyguard(view)) {
-            HookConfig.Area lock=c.lockCardArea();
-            return CloudLockHook.inNativeCapsule(view)?new HookConfig.Area(lock.blur,lock.radius,lock.tint,lock.color,false,lock.corner):lock;
+        if(c.styleData.containsKey("style_cloud")) {
+            String scope=CloudLockHook.scope(view);
+            if("cloud_notification".equals(scope))return c.cloudNotificationArea();
+            HookConfig.Area selected="cloud_lock".equals(scope)?c.lockCardArea():c.cloudCardArea;
+            return CloudLockHook.inNativeCapsule(view)?new HookConfig.Area(selected.blur,selected.radius,selected.tint,selected.color,false,selected.corner):selected;
         }
         HookConfig.Area card=c.cloudCardArea;
         boolean capsule=CloudLockHook.inNativeCapsule(view);
@@ -338,7 +395,7 @@ final class CloudHook {
     }
     private static void trackGradients(Drawable drawable,View view) {
         if(drawable==null)return;
-        if(drawable.getClass().getName().equals(BASE+"util.d"))gradients.put(drawable,new java.lang.ref.WeakReference<>(view));
+        if(isGradient(drawable))gradients.put(drawable,new java.lang.ref.WeakReference<>(view));
         else if(drawable instanceof LayerDrawable) {
             LayerDrawable layers=(LayerDrawable)drawable;
             for(int i=0;i<layers.getNumberOfLayers();i++)trackGradients(layers.getDrawable(i),view);
@@ -349,7 +406,7 @@ final class CloudHook {
         view.setBackground(state.background);
         for(Runnable reset:state.restore)reset.run();
         view.setOutlineProvider(state.outline);view.setClipToOutline(state.clip);
-        if(!c.enabled||!c.cloud){state.manager=null;state.applied=c;view.invalidate();return;}
+        if(!c.enabled||!c.scopedCloud("cloud")){state.manager=null;state.applied=c;view.invalidate();return;}
         HookConfig.Area area=c.cloudArea;
         if(area.blur) {
             state.manager=Reflect.newInstance(Reflect.findClass("com.oplus.view.ViewRootManager",view.getClass().getClassLoader()),view);
@@ -375,12 +432,28 @@ final class CloudHook {
         if(outline!=null&&Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(outline,"thunder.cloud-capsule-outline")))
             Reflect.setObjectField(outline,"b",corners);
         else {
-            outline=(ViewOutlineProvider)Reflect.newInstance(
-                Reflect.findClass("com.oplus.systemui.plugins.common.util.j",view.getContext().getClassLoader()),null,corners);
+            outline=createOutline(view,view.getContext().getClassLoader(),null,corners);
             Reflect.setAdditionalInstanceField(outline,"thunder.cloud-capsule-outline",true);view.setOutlineProvider(outline);
         }
         view.setClipToOutline(true);view.invalidateOutline();
     }
+    static ViewOutlineProvider createOutline(View view,ClassLoader loader,Object rect,Object corners) {
+        if(!modernPlugin(loader))
+            return (ViewOutlineProvider)Reflect.newInstance(Reflect.findClass(LEGACY_OUTLINE,loader),rect,corners);
+        try {
+            Reflect.findClass(R8+"cg1",loader).getDeclaredMethod("c",View.class,android.graphics.Rect.class,
+                float.class,corners.getClass(),int.class).invoke(null,view,rect,1f,corners,0);
+            return view.getOutlineProvider();
+        }catch(ReflectiveOperationException error){throw new IllegalStateException("Cloud outline installer",error);}
+    }
+    static boolean modernPlugin(ClassLoader loader) {
+        Boolean modern=installed.get(loader);
+        return modern!=null?modern:Reflect.hasClass(OVERLAY,loader);
+    }
+    private static boolean isGradient(Drawable drawable) {
+        String name=drawable.getClass().getName();return name.equals(BASE+"util.d")||name.equals(R8+"cp");
+    }
+    private static String gradientCorners(Drawable drawable){return drawable.getClass().getName().equals(R8+"cp")?"e":"d";}
     private static boolean contains(Drawable drawable,Object target) {
         if(drawable==null||target==null)return false;
         if(drawable==target)return true;
@@ -441,9 +514,10 @@ final class CloudHook {
             LayerDrawable layers=(LayerDrawable)drawable;
             for(int i=0;i<layers.getNumberOfLayers();i++)remember(layers.getDrawable(i),restore);
         } else if(drawable instanceof DrawableWrapper)remember(((DrawableWrapper)drawable).getDrawable(),restore);
-        else if(drawable!=null&&drawable.getClass().getName().equals(BASE+"util.d")) {
-            Object corners=Reflect.getObjectField(drawable,"d");
-            restore.add(() -> Reflect.setObjectField(drawable,"d",corners));
+        else if(drawable!=null&&isGradient(drawable)) {
+            String field=gradientCorners(drawable);
+            Object corners=Reflect.getObjectField(drawable,field);
+            restore.add(() -> Reflect.setObjectField(drawable,field,corners));
         }
     }
     static void refresh() {
@@ -455,7 +529,9 @@ final class CloudHook {
         for(Map.Entry<View,SharedBackground> entry:backgrounds)try {
             restoreFallbackOutline(entry.getKey());
             Object factory=entry.getValue().factory;
-            if(factory!=null)Reflect.callMethod(factory,"b",entry.getKey(),entry.getValue().manager.get());
+            if(factory!=null&&factory.getClass().getName().equals(R8+"t41")){
+                if(entry.getKey().isAttachedToWindow())Reflect.callMethod(factory,"l",entry.getKey(),entry.getValue().manager.get(),entry.getValue().overlay.get());
+            }else if(factory!=null)Reflect.callMethod(factory,"b",entry.getKey(),entry.getValue().manager.get());
         } catch(Throwable error){ShadeHook.frameworkFailure("cloud-refresh-background",error);}
         java.util.ArrayList<Map.Entry<View,CapsuleState>> current;
         synchronized(capsules){current=new java.util.ArrayList<>(capsules.entrySet());}
@@ -482,7 +558,7 @@ final class CloudHook {
             Object param=Reflect.newInstance(Reflect.findClass("com.oplus.graphics.OplusBlurParam",loader));
             Reflect.callMethod(param,"setBlurType",2);
             try {
-                Object geometry=Reflect.findClass(BASE+"util.c",loader).getDeclaredMethod("f").invoke(null);
+                Object geometry=cornerDefaults(loader);
                 int type=((Number)Reflect.callMethod(geometry,"d")).intValue();
                 boolean circularCapsule=capsule;
                 Reflect.callMethod(param,"setSmoothCornerType",circularCapsule?0:type==2?1:0);
@@ -505,7 +581,7 @@ final class CloudHook {
             // Use the plugin's own smooth outline. A plain setRoundRect clips a
             // different curve from its G2 gradient, template and press layers.
             ViewOutlineProvider original=view.getOutlineProvider();
-            boolean nativeProvider=original!=null&&original.getClass().getName().equals("com.oplus.systemui.plugins.common.util.j");
+            boolean nativeProvider=original!=null&&(original.getClass().getName().equals(LEGACY_OUTLINE)||original.getClass().getName().equals(R8+"bg1"));
             ClassLoader loader=nativeProvider?original.getClass().getClassLoader():view.getContext().getClassLoader();
             Object corners;
             Object rect=null;float scale=1f;
@@ -515,16 +591,18 @@ final class CloudHook {
                 Object savedScale=Reflect.getAdditionalInstanceField(original,"thunder.cloud-corner-scale");
                 if(savedScale instanceof Number)scale=((Number)savedScale).floatValue();
             } else try {
-                corners=nativeCorners(Reflect.findClass(BASE+"util.c",loader).getDeclaredMethod("f").invoke(null));
+                corners=nativeCorners(cornerDefaults(loader));
             } catch(ReflectiveOperationException error){throw new IllegalStateException("Cloud outline geometry unavailable",error);}
-            ViewOutlineProvider outline=(ViewOutlineProvider)Reflect.newInstance(
-                Reflect.findClass("com.oplus.systemui.plugins.common.util.j",loader),rect,cornerConfig(corners,radius*scale));
+            ViewOutlineProvider outline=createOutline(view,loader,rect,cornerConfig(corners,radius*scale));
             Reflect.setAdditionalInstanceField(outline,"thunder.cloud-corner-scale",scale);
             view.setOutlineProvider(outline);
             view.setClipToOutline(true);
             view.invalidateOutline();
         }
         view.invalidate();
+    }
+    static Object cornerDefaults(ClassLoader loader)throws ReflectiveOperationException {
+        return Reflect.findClass(modernPlugin(loader)?R8+"tj":BASE+"util.c",loader).getDeclaredMethod("f").invoke(null);
     }
     static void round(Drawable drawable,float radius) {
         round(drawable,radius,true);
@@ -544,9 +622,12 @@ final class CloudHook {
         }else if(drawable instanceof LayerDrawable layers) {
             for(int i=0;i<layers.getNumberOfLayers();i++)roundContinuous(layers.getDrawable(i),radius,weight);
         }else if(drawable instanceof DrawableWrapper wrapper)roundContinuous(wrapper.getDrawable(),radius,weight);
-        else if(drawable.getClass().getName().equals(BASE+"util.d")) {
-            Object corners=Reflect.getObjectField(drawable,"d");
-            Reflect.setObjectField(drawable,"d",Reflect.newInstance(corners.getClass(),smooth?2:0,radius,Math.max(0,weight)));
+        else if(isGradient(drawable)) {
+            String field=gradientCorners(drawable);
+            Object corners=Reflect.getObjectField(drawable,field);
+            if(corners==null)return;
+            Reflect.setObjectField(drawable,field,Reflect.newInstance(corners.getClass(),smooth?2:0,radius,Math.max(0,weight)));
+            if(field.equals("e"))((android.graphics.Path)Reflect.getObjectField(drawable,"g")).rewind();
             drawable.invalidateSelf();
         }
     }

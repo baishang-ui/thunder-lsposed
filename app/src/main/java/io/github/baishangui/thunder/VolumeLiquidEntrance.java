@@ -22,7 +22,7 @@ import java.util.WeakHashMap;
 final class VolumeLiquidEntrance {
     private static final String BASE="com.oplus.systemui.volume.", BLUR="com.oplusos.systemui.common.blurability.";
     private static final String META="com.oplus.posteffect.drawable.MetaBallBlurDrawable";
-    private static final long DURATION_MS=520L;
+    private static final long DURATION_MS=400L;
     private static final float RELEASE_START=.76f,RELEASE_END=.99f;
     private static final float START_WIDTH=.66f,START_LENGTH=.48f;
     private static final String PARAMS="com.oplus.posteffect.params.MetaBallParamsKt";
@@ -36,7 +36,7 @@ final class VolumeLiquidEntrance {
         Pose(View target) {this(target,target.getTranslationX(),target.getScaleX(),target.getScaleY(),target.getAlpha());}
     }
 
-    static void install(ClassLoader loader) {
+    static void install(ClassLoader loader,boolean modern) {
         hook(loader,PARAMS,"buildMetaBallUniformArrays",new HookCallback() {
             @Override protected void afterHookedMethod(Param p) {
                 if(p.args[1]==null||p.hasThrowable()||p.getResult()==null)return;
@@ -92,7 +92,7 @@ final class VolumeLiquidEntrance {
                         if(wrapper!=null)entrance.prepare(wrapper);
                     }
                 }} catch(Throwable error) {entrance.close();starting.remove();throw error;}
-                if(showing)p.args[1]=interrupted==null?DURATION_MS:Math.round(220+180*(1-interrupted.scaleY()));
+                if(showing)p.args[1]=interrupted==null?DURATION_MS:Math.round(160+200*(1-VolumePanelGeometry.clamp(interrupted.scaleY())));
                 Runnable end=(Runnable)p.args[7];
                 p.args[7]=(Runnable)()->{
                     if(entrance.closed)return;
@@ -117,7 +117,7 @@ final class VolumeLiquidEntrance {
                 Entrance entrance=starting.get();if(entrance==null||p.args[0]!=entrance.target||p.hasThrowable())return;
                 if(p.getResult() instanceof ViewPropertyAnimator animator) {
                     entrance.animator=animator;
-                    animator.setUpdateListener(frame->entrance.applyPose(frame.getCurrentPlayTime()/(float)frame.getDuration()));
+                    animator.setUpdateListener(frame->entrance.applyPose(frame.getDuration()<=0?1f:frame.getCurrentPlayTime()/(float)frame.getDuration()));
                 }
             }
         });
@@ -188,7 +188,7 @@ final class VolumeLiquidEntrance {
             @Override protected void beforeHookedMethod(Param p) throws Throwable {
                 for(Entrance entrance:active.values())if(entrance.tether&&!entrance.closed
                         &&entrance.bar.getBackground()==p.thisObject) {
-                    if(Reflect.getObjectField(p.thisObject,"handoffStatic")!=null)continue;
+                    if(!modern&&Reflect.getObjectField(p.thisObject,"handoffStatic")!=null)continue;
                     entrance.drawBackground(p.thisObject,(Canvas)p.args[0]);
                     p.setResult(null);return;
                 }
@@ -230,7 +230,7 @@ final class VolumeLiquidEntrance {
     private static float travel(float time) {
         float phase=VolumePanelGeometry.clamp(time),remaining=1-phase;
         float remainingSquared=remaining*remaining;
-        return 1-remainingSquared*remainingSquared*remaining*(1+5*phase);
+        return 1-remainingSquared*remainingSquared*(1+4*phase);
     }
     static Pose takeBarPose(View bar) {
         Entrance entrance=forBar(bar);
@@ -396,7 +396,7 @@ final class VolumeLiquidEntrance {
             if(closed)return;
             pull=interrupted==null?travel(time):smooth(0f,1f,time);
             target.setTranslationX(VolumePanelGeometry.mix(initialX,endX,pull));
-            float growth=interrupted==null?smooth(.02f,.84f,time):pull;
+            float growth=interrupted==null?VolumePanelGeometry.mix(pull,smooth(0f,.9f,time),.45f):pull;
             target.setScaleX(VolumePanelGeometry.mix(startScaleX,showing?1f:.5f,growth));
             target.setScaleY(VolumePanelGeometry.mix(startScaleY,showing?1f:.5f,growth));
             target.setAlpha(VolumePanelGeometry.mix(startAlpha,showing?1f:0f,pull));

@@ -146,12 +146,18 @@ public final class ShadeHook {
             "com.oplus.systemui.scrim.ScrimViewExImp",loader,"setBlurAmount",float.class,String.class,livePanelScope(false)));
         install("live-scope-alpha", () -> Api102Runtime.findAndHookMethod(
             "com.oplus.systemui.scrim.ScrimViewExImp",loader,"setViewAlpha",float.class,livePanelScope(false)));
-        install("live-panel-selection", () -> Api102Runtime.findAndHookMethod(
-            "com.oplusos.systemui.common.util.ScrimUtil",loader,"isLowGaussianLevel",Context.class,new HookCallback() {
+        install("live-panel-selection", () -> {
+            Class<?> scrim=Reflect.findClass("com.oplusos.systemui.common.util.ScrimUtil",loader);
+            HookCallback callback=new HookCallback() {
                 @Override protected void beforeHookedMethod(HookCallback.Param p) {
                     if(livePanelDepth.get()>0) { p.setResult(false);hit("live-panel-selection"); }
                 }
-            }));
+            };
+            try {
+                scrim.getDeclaredMethod("isLowGaussianLevel",Context.class,boolean.class);
+                Api102Runtime.findAndHookMethod(scrim,"isLowGaussianLevel",Context.class,boolean.class,callback);
+            }catch(NoSuchMethodException legacy){Api102Runtime.findAndHookMethod(scrim,"isLowGaussianLevel",Context.class,callback);}
+        });
         install("deopt-scrim-ext", () -> Api102Runtime.deoptimizeCallers(Reflect.findClass(
             "com.oplus.systemui.scrim.ScrimViewExImp",loader),"updateColorWithTint","setBlurAmount","setBlurAndScaleAmount","setViewAlpha","setColor"));
         install("deopt-mask", () -> Api102Runtime.deoptimizeCallers(Reflect.findClass(
@@ -716,10 +722,10 @@ public final class ShadeHook {
         QsCardHook.refresh();
         NotificationCardHook.refresh();
         AdaptiveTextHook.refresh();
-        CloudHook.refresh();
-        CloudLockHook.refresh();
-        CloudSdkHook.refresh();
-        CloudTemplateHook.refresh();
+        try {CloudHook.refresh();}catch(Throwable error){failed("cloud-refresh",error);}
+        try {CloudLockHook.refresh();}catch(Throwable error){failed("cloud-lock-refresh",error);}
+        try {CloudSdkHook.refresh();}catch(Throwable error){failed("cloud-sdk-refresh",error);}
+        try {CloudTemplateHook.refresh();}catch(Throwable error){failed("cloud-template-refresh",error);}
         VolumeHook.refresh();
     }
     private interface Install { void run() throws Throwable; }

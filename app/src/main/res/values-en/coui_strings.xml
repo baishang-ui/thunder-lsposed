@@ -1,4 +1,8 @@
 <resources>
+    <string name="coui_cancel">Cancel</string>
+    <string name="coui_search_settings">Search features and settings</string>
+    <string name="coui_search_empty">No matching settings</string>
+    <string name="coui_search_prompt">Try searching for clock size or volume</string>
     <string name="coui_interaction">Material and haptics</string>
     <string name="coui_material_blur">Material blur</string>
     <string name="coui_material_blur_summary">Use COUI blur on this app’s bars, dialogs, and menus</string>

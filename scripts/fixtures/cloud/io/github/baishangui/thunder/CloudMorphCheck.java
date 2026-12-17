@@ -311,7 +311,97 @@ public class CloudMorphCheck {
         Animator restore=new Animator();build(entry,"CAPSULE_APPEAR",restore).start();complete(restore);
         hook("capsule.ui.view.CapsuleContainer#onLayout").after(CloudCheck.param(body.container,null,false,0,0,240,80));
     }
+    static AnimatorSet nativeScene(Scene scene,Kind kind)throws Throwable {
+        String prefix=CloudHook.R8;
+        scene.kind=kind;
+        Object builder=new Object(){final Scene c=scene;};
+        Object graph=new Object();
+        var hook=Api102Runtime.callbacks.get(prefix+"af1#invoke");
+        var call=CloudCheck.param(builder,null);
+        hook.before(call);call.setResult(graph);hook.after(call);
+        AnimatorSet set=new AnimatorSet();
+        ValueAnimator content=ValueAnimator.ofFloat(0,1).setDuration(540);content.setStartDelay(60);
+        ValueAnimator event=ValueAnimator.ofFloat(0,1).setDuration(150);
+        set.children.add(content);set.children.add(event);
+        CloudCheck.after(prefix+"z4#r",graph,set,new Object());
+        check(set.getTotalDuration()==600&&content.getStartDelay()==60&&event.getDuration()==150,"native content and event clocks remain unmodified");
+        return set;
+    }
+    static void nativeScenes()throws Throwable {
+        String prefix=CloudHook.R8;
+        CloudMorphHook.install(CloudMorphCheck.class.getClassLoader(),true);
+        Bundle config=new Bundle();config.putBoolean("enabled",true);config.putBoolean("style_cloud",true);
+        config.putInt("cloud_animation_duration",300);CloudCheck.config(config);
+        Scene scene=new Scene();
+        com.oplus.systemui.plugins.r8.ia1.p=scene.j;
+        var host=com.oplus.systemui.plugins.r8.xk.f.c.container;
+        host.capsule.actualWidth=host.capsule.measuredWidth=240;
+        host.capsule.actualHeight=host.capsule.measuredHeight=80;
+        host.capsule.screenX=360;host.capsule.screenY=14;
+        hook("capsule.ui.view.CapsuleContainer#onLayout").after(CloudCheck.param(host,null,true,0,0,240,80));
+        var materialCard=new com.oplus.systemui.plugins.seedling.card.ui.view.CardView();
+        Object oldOwner=new Object(),newOwner=new Object();
+        var background=CloudHook.hideCardMaterial(materialCard,oldOwner);
+        check(materialCard.bg.lastAlpha==0,"the native blur is suppressed while the morph draws its own background");
+        CloudHook.hideCardMaterial(materialCard,newOwner);
+        materialCard.setAlpha(.8f);
+        CloudHook.restoreCardMaterial(materialCard,background,oldOwner);
+        check(materialCard.bg.lastAlpha==0,"a stale animation cannot restore a reused card background");
+        CloudHook.restoreCardMaterial(materialCard,background,newOwner);
+        check(materialCard.bg.lastAlpha==.8f,"the current owner restores native alpha");
+        for(int index=0;index<3;index++){
+            View card=card(800,280);card.screenX=80;card.screenY=120+index*300;
+            scene.j.g.cards.cards.add(card);scene.j.g.cards.addView(card);
+        }
+        check(nativeScene(scene,Kind.CARD_TO_APP).getListeners().isEmpty(),"app launches stay native");
+        for(boolean opening:new boolean[]{true,false}){
+            host.unbound=!opening;
+            int start=CloudMorphSurface.created.size();
+            Animator original=nativeScene(scene,opening?Kind.CAPSULE_TO_CARD:Kind.CARD_TO_CAPSULE);
+            original.start();
+            check(CloudMorphSurface.created.size()==start+3,"one grouped three-card surface per native transition");
+            var lead=CloudMorphSurface.created.get(start);
+            var follower=CloudMorphSurface.created.get(start+1);
+            var visual=clock();check(visual.duration==300,"only the visual timeline uses the selected duration");
+            var previous=lead.frame;
+            check(previous.width()==(opening?240:800)&&previous.height()==(opening?80:280),"starts at the actual source");
+            for(int tick=1;tick<=60;tick++){
+                visual.advance(tick/60f);
+                var frame=lead.frame;
+                check((opening?frame.width()>=previous.width():frame.width()<=previous.width())&&
+                    (opening?frame.height()>=previous.height():frame.height()<=previous.height()),"direct morph never folds through a smaller intermediate shape");
+                check(lead.opacity==1&&frame.width()>=240&&frame.height()>=80,"one opaque silhouette throughout the transition");
+                previous=frame;
+            }
+            check(previous.width()==(opening?800:240)&&previous.height()==(opening?280:80),"ends at the exact destination");
+            if(!opening)check(follower.opacity==0&&follower.frame.equals(lead.frame),"no parked rectangle is visible");
+            original.end();
+            check(lead.disposed&&follower.disposed&&lead.layers.isEmpty()&&host.getAlpha()==1,"both native endpoints release temporary layers");
+        }
+        host.unbound=false;
+        Animator open=nativeScene(scene,Kind.CAPSULE_TO_CARD);open.start();clock().advance(.33f);
+        var lead=CloudMorphSurface.created.get(CloudMorphSurface.created.size()-3);
+        var before=lead.frame;
+        Animator close=nativeScene(scene,Kind.CARD_TO_CAPSULE_BY_INTERRUPT);close.start();open.cancel();
+        check(lead.frame.equals(before)&&!lead.disposed,"a late cancel does not erase the successor or jump to an endpoint");
+        clock().end();
+        var handlerField=CloudMorphHook.class.getDeclaredField("layoutHandler");handlerField.setAccessible(true);
+        ((android.os.Handler)handlerField.get(null)).advance(1200);
+        check(lead.disposed&&lead.layers.isEmpty()&&close.getListeners().isEmpty(),"a missing native end cannot strand the stack");
+        CloudMorphSurface.created.clear();
+        config.putBoolean("cloud_card_position_enabled",true);
+        config.putInt("cloud_card_offset_x",10);config.putInt("cloud_card_offset_y",20);CloudCheck.config(config);
+        Root root=new Root();root.cards.actualWidth=300;root.cards.setTranslationY(10);
+        var position=Api102Runtime.callbacks.get(prefix+"co#e");
+        for(int iteration=0;iteration<3;iteration++)position.before(CloudCheck.param(root,null));
+        float density=root.cards.getResources().getDisplayMetrics().density;
+        check(root.cards.getTranslationX()==10*density&&root.cards.getTranslationY()==10+20*density,"touch boundary does not accumulate card offsets");
+        config.putBoolean("style_cloud",false);CloudCheck.config(config);
+        position.before(CloudCheck.param(root,null));
+        check(root.cards.getTranslationX()==0&&root.cards.getTranslationY()==10,"restoring the native position keeps the host translation");
+    }
     public static void main(String[] args)throws Throwable {
+        nativeScenes();
         CloudHook.install(CloudMorphCheck.class.getClassLoader());
         Bundle b=new Bundle();b.putBoolean("enabled",true);b.putBoolean("cloud_enabled",true);CloudCheck.config(b);
         check(!Api102Runtime.callbacks.containsKey("com.oplus.systemui.plugins.r8.O3#a"),"native press is untouched");

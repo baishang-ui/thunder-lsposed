@@ -3,14 +3,11 @@ package io.github.baishangui.thunder
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import android.Manifest
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,12 +17,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -43,8 +36,6 @@ import java.util.Date
 import java.util.Locale
 
 private data object SettingsHome : NavKey
-
-private data class SettingsTabContent(val home: Int?, val section: WorkbenchSection?, val tile: String?)
 
 private val SettingsBackStackSaver = Saver<NavBackStack, String>(
     save = { stack -> (stack.lastOrNull() as? SettingsDestination)?.let { "${it.page.name}|${it.parameterId.orEmpty()}" }.orEmpty() },
@@ -80,7 +71,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
         val prefs = SettingsProvider.preferences(this)
-        val workbenchPreferences = getSharedPreferences("workbench_shortcuts", MODE_PRIVATE)
         val appearancePreferences = getSharedPreferences("coui_appearance", MODE_PRIVATE)
         val loaded = Bundle().apply { prefs.all.forEach { (k,v) -> when(v) { is Boolean -> putBoolean(k,v); is Int -> putInt(k,v) } } }
         setContent {
@@ -89,15 +79,11 @@ class MainActivity : ComponentActivity() {
                 SettingsEditorState(saved, SettingsWriter.latest ?: saved)
             }
             val draft = editor.draft
-            val shortcuts = remember { WorkbenchShortcuts(workbenchPreferences) }
             val appearance = remember { AppAppearance(appearancePreferences) }
-            var homeTab by rememberSaveable { mutableIntStateOf(0) }
+            var management by rememberSaveable { mutableStateOf(false) }
             val backStack = rememberSaveable(saver = SettingsBackStackSaver) { navBackStackOf(SettingsHome) }
             fun openDestination(destination: SettingsDestination) {
                 if (backStack.lastOrNull() == SettingsHome) backStack.add(destination)
-            }
-            fun open(page: SettingsPage) {
-                openDestination(SettingsDestination(page))
             }
             fun closeDetail() {
                 if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
@@ -164,24 +150,18 @@ class MainActivity : ComponentActivity() {
                 } }
             }
             AppTheme(draft, dark, appearance) {
-                val labels = listOf(stringResource(R.string.workbench_functions), stringResource(R.string.workbench_favorites),
-                    stringResource(R.string.workbench_management))
                 val screen: @Composable (SettingsDestination?) -> Unit = { destination ->
                     val currentDetail = destination?.page
                     val home = currentDetail == null
                     val active = backStack.lastOrNull() == (destination ?: SettingsHome)
                     val searchState = rememberTopAppBarSearchState(active = home && searching)
-                    if (home) BackHandler(enabled = active && !searching && homeTab != 0) { homeTab = 0 }
-                    val scrollStates = if (home) listOf(rememberScrollState(), rememberScrollState(), rememberScrollState()) else emptyList()
-                    val sections = remember(currentDetail) { WorkbenchCatalog.sections(currentDetail) }
-                    val initialTarget = remember(destination) { WorkbenchCatalog.parameter(destination?.parameterId) }
-                    var section by rememberSaveable { mutableStateOf(initialTarget?.section ?: sections.firstOrNull()) }
-                    var tile by rememberSaveable { mutableStateOf(initialTarget?.group?.takeIf { it in WorkbenchCatalog.tileGroups }
-                        ?: WorkbenchCatalog.tileGroups.first()) }
-                    var target by rememberSaveable { mutableStateOf(initialTarget?.id) }
-                    val tabContent = SettingsTabContent(homeTab.takeIf { home }, section, tile.takeIf { section == WorkbenchSection.Tiles })
-                    CompositionLocalProvider(LocalControlScope provides (currentDetail?.name ?: "home-$homeTab")) {
-                        SettingsScaffold(title = currentDetail?.title ?: labels[homeTab], home = home, snackbar = snackbar,
+                    val pageScroll = rememberScrollState()
+                    fun restart() {
+                        if (!restartState.running) ScopeRestart.restart(this@MainActivity, draft)
+                        restartFeedback = true
+                    }
+                    CompositionLocalProvider(LocalControlScope provides (currentDetail?.name ?: "home")) {
+                        SettingsScaffold(title = currentDetail?.title ?: stringResource(R.string.app_name), home = home, snackbar = snackbar,
                             back = if (home) null else ::closeDetail,
                             searchState = searchState.takeIf { home },
                             toolbarContent = {
@@ -189,119 +169,88 @@ class MainActivity : ComponentActivity() {
                                     if (expanded) searching = true else stopSearch()
                                 }, cancelText = stringResource(R.string.coui_cancel), label = stringResource(R.string.coui_search_settings),
                                     onSearch = { focus.clearFocus() })
-                                else section?.let { selected ->
-                                    WorkbenchTabs(sections, selected) { section = it; target = null }
-                                }
                             }, actions = {
-                                if (home || section == WorkbenchSection.StatusIcons) IconButton(onClick = {
-                                    if (!restartState.running) ScopeRestart.restart(this@MainActivity, draft)
-                                    restartFeedback = true
-                                }, enabled = !busy) { Icon(COUIIcons.Refresh, "重启系统界面") }
-                            }, bottomBar = {
-                                if (home && !searching) FloatingNavigationBar {
-                                    FloatingNavigationBarItem(homeTab == 0, { homeTab = 0 }, COUIIcons.GridView, labels[0])
-                                    FloatingNavigationBarItem(homeTab == 1, { homeTab = 1 }, COUIIcons.Favorites, labels[1])
-                                    FloatingNavigationBarItem(homeTab == 2, { homeTab = 2 }, COUIIcons.Settings, labels[2])
+                                if (home && !searching) IconButton(onClick = { management = true }) {
+                                    Icon(COUIIcons.Settings, stringResource(R.string.workbench_management))
                                 }
                             }) { padding ->
                             if (searchState.isContentVisible || !home) Box(
                                 Modifier.fillMaxSize().then(if (home) Modifier.topAppBarSearchContent(searchState) else Modifier),
                                 contentAlignment = Alignment.TopCenter) {
-                                Crossfade(targetState = tabContent, animationSpec = tween(150), label = "Settings tabs",
-                                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize()) { visible ->
-                                    val (visibleHome, visibleSection, visibleTile) = visible
-                                    val pageScroll = if (visibleHome != null) scrollStates[visibleHome] else rememberScrollState()
-                                    val insets = Modifier.padding(padding).consumeWindowInsets(padding)
-                                    val interactive = if (visible == tabContent) Modifier else Modifier
-                                        .semantics { hideFromAccessibility() }
-                                        .pointerInput(Unit) {
-                                            awaitPointerEventScope {
-                                                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                val insets = Modifier.padding(padding).consumeWindowInsets(padding)
+                                Column(Modifier.widthIn(max = 640.dp).fillMaxSize()
+                                    .then(if (home) Modifier else insets).verticalScroll(pageScroll)
+                                    .then(if (home) insets else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    when (currentDetail) {
+                                        null -> FunctionWorkbench(draft, { editor.draft = it }, ::openDestination)
+                                        SettingsPage.Appearance -> AppearanceSettings(draft, appearance) { editor.draft = it }
+                                        SettingsPage.Configuration -> {
+                                            SettingsMenuGroup("备份与迁移") {
+                                                item { BasicComponent(title = "导出配置", summary = "保存一份 JSON 备份",
+                                                    startAction = { SettingsIcon(COUIIcons.Share) }, enabled = !busy, onClick = {
+                                                        exportText = draft.json()
+                                                        exportLauncher.launch("thunder-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.json")
+                                                    }) }
+                                                item { BasicComponent(title = "从 JSON 导入", summary = "先预览，再替换当前参数",
+                                                    startAction = { SettingsIcon(COUIIcons.Import) }, enabled = !busy, onClick = {
+                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                                    }) }
+                                            }
+                                            SettingsMenuGroup("恢复默认") {
+                                                item { BasicComponent(title = "恢复全部默认设置", summary = "恢复界面外观和全部效果参数",
+                                                    startAction = { SettingsIcon(COUIIcons.Reset) }, enabled = !busy, onClick = { reset = true }) }
                                             }
                                         }
-                                    Column(Modifier.fillMaxSize().then(interactive)
-                                        .then(if (visibleSection != null) insets else Modifier).verticalScroll(pageScroll)
-                                        .then(if (visibleSection == null) insets else Modifier)
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalArrangement=Arrangement.spacedBy(16.dp)) {
-                                        if (currentDetail != null) {
-                                            if (section == null) UiText(currentDetail.description, muted = true)
-                                            when (currentDetail) {
-                                                SettingsPage.Appearance -> AppearanceSettings(draft, appearance) { editor.draft = it }
-                                                SettingsPage.Configuration -> {
-                                                    SettingsMenuGroup("备份与迁移") {
-                                                        item { BasicComponent(title = "导出配置", summary = "保存一份 JSON 备份",
-                                                            startAction = { SettingsIcon(COUIIcons.Share) }, enabled = !busy, onClick = {
-                                                            exportText = draft.json()
-                                                            exportLauncher.launch("thunder-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.json")
-                                                        }) }
-                                                        item { BasicComponent(title = "从 JSON 导入", summary = "先预览，再替换当前参数",
-                                                            startAction = { SettingsIcon(COUIIcons.Import) }, enabled = !busy, onClick = {
-                                                                importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                                                            }) }
-                                                    }
-                                                    SettingsMenuGroup("恢复默认") {
-                                                        item { BasicComponent(title = "恢复全部默认设置", summary = "恢复界面外观和全部效果参数",
-                                                            startAction = { SettingsIcon(COUIIcons.Reset) }, enabled = !busy, onClick = { reset = true }) }
-                                                    }
+                                        SettingsPage.Runtime -> {
+                                            val activation = RemoteSettings.activation
+                                            val status = remember(resumeTick, refresh, activation, RemoteSettings.status,
+                                                RemoteSettings.scopeStatus, rootState) { runtimeStatus() }
+                                            SettingsMenuGroup(stringResource(R.string.workbench_permissions)) {
+                                                item { ModuleStatusRow("LSPosed", activation.label,
+                                                    if (activation != RemoteSettings.Activation.Connected) activation.hint else "",
+                                                    activation == RemoteSettings.Activation.Connected) }
+                                                item {
+                                                    val ready = RemoteSettings.scopeStatus.startsWith("作用域已完整")
+                                                    ModuleStatusRow("作用域", if (ready) "已完整启用" else "待检查",
+                                                        if (ready) "" else RemoteSettings.scopeStatus, ready)
                                                 }
-                                                SettingsPage.Runtime -> {
-                                                    val status = remember(resumeTick, refresh, RemoteSettings.activation, RemoteSettings.status, RemoteSettings.scopeStatus, rootState) { runtimeStatus() }
-                                                    SettingsGroup {
-                                                        UiText(status.first, 18, bold = true)
-                                                        UiText(status.second, 12, muted = true)
-                                                    }
-                                                    SettingsAction("刷新状态", Modifier.fillMaxWidth(), enabled = !busy, leadingIcon = COUIIcons.Refresh) { RemoteSettings.refreshScope(); refresh++ }
-                                                    SettingsAction("复制运行报告", Modifier.fillMaxWidth(), leadingIcon = COUIIcons.Copy) {
-                                                        val text = "thunder ${BuildConfig.VERSION_NAME} · ${android.os.Build.DISPLAY}\n${runtimeStatus().second}"
-                                                        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("thunder 运行报告", text))
-                                                        message = "运行报告已复制"
-                                                    }
-                                                }
-                                                SettingsPage.About -> SettingsGroup {
-                                                    UiText("thunder", 24, bold = true)
-                                                    Summary("版本", BuildConfig.VERSION_NAME)
-                                                    Summary("适配系统", "ColorOS 17")
-                                                    UiText("COUI 2.0.0 · LSPosed API 102", 13, muted = true)
-                                                }
-                                                else -> visibleSection?.let { selected ->
-                                                    WorkbenchEditor(selected, visibleTile ?: WorkbenchCatalog.tileGroups.first(),
-                                                        { tile = it; target = null }, target.takeIf { visible == tabContent },
-                                                        { target = null }, draft, { editor.draft = it }, shortcuts, ::testNotification)
-                                                }
-                                            }
-                                        } else when(visibleHome) {
-                                            0 -> FunctionWorkbench(draft, { editor.draft = it }, ::openDestination)
-                                            1 -> FavoritesWorkbench(draft, shortcuts, { editor.draft = it }, ::openDestination, { homeTab = 0 })
-                                            else -> {
-                                                val activation = RemoteSettings.activation
-                                                PreferencesMenu(draft, ::open)
-                                                SettingsMenuGroup("模块与权限") {
-                                                    item { ModuleStatusRow("LSPosed", activation.label,
-                                                        if (activation != RemoteSettings.Activation.Connected) activation.hint else "",
-                                                        activation == RemoteSettings.Activation.Connected) }
-                                                    item { ModuleStatusRow("作用域", if (RemoteSettings.scopeStatus.startsWith("作用域已完整")) "已完整启用" else "待检查",
-                                                        if (RemoteSettings.scopeStatus.startsWith("作用域已完整")) "" else RemoteSettings.scopeStatus,
-                                                        RemoteSettings.scopeStatus.startsWith("作用域已完整")) }
-                                                    item {
-                                                        val checking = rootState == RootAccessState.Checking
-                                                        ModuleStatusRow("Root", rootState.label,
+                                                item {
+                                                    val checking = rootState == RootAccessState.Checking
+                                                    ModuleStatusRow("Root", rootState.label,
                                                         if (rootState !in setOf(RootAccessState.Unchecked, RootAccessState.Granted)) rootState.hint else "",
                                                         rootState == RootAccessState.Granted, checking,
                                                         verify = if (checking || restartState.running) null else ({ RootAccess.verify() }))
-                                                    }
-                                                }
-                                                SettingsMenuGroup("诊断与关于") {
-                                                    item { SettingsMenuItem("运行报告",
-                                                        remember(resumeTick, refresh, activation, RemoteSettings.status, RemoteSettings.scopeStatus, rootState) { runtimeStatus() }.first,
-                                                        COUIIcons.Report) { open(SettingsPage.Runtime) } }
-                                                    item { SettingsMenuItem("关于 thunder", "版本 ${BuildConfig.VERSION_NAME}", COUIIcons.Info) { open(SettingsPage.About) } }
                                                 }
                                             }
+                                            SettingsMenuGroup(null) {
+                                                item { BasicComponent(title = status.first, summary = status.second) }
+                                                item { BasicComponent(title = "刷新状态", enabled = !busy,
+                                                    startAction = { SettingsIcon(COUIIcons.Refresh) },
+                                                    onClick = { RemoteSettings.refreshScope(); refresh++ }) }
+                                                item { BasicComponent(title = "复制运行报告", startAction = { SettingsIcon(COUIIcons.Copy) },
+                                                    onClick = {
+                                                        val text = "thunder ${BuildConfig.VERSION_NAME} · ${android.os.Build.DISPLAY}\n${runtimeStatus().second}"
+                                                        getSystemService(android.content.ClipboardManager::class.java)
+                                                            .setPrimaryClip(android.content.ClipData.newPlainText("thunder 运行报告", text))
+                                                        message = "运行报告已复制"
+                                                    }) }
+                                            }
                                         }
+                                        SettingsPage.About -> SettingsGroup {
+                                            UiText("thunder", 24, bold = true)
+                                            Summary("版本", BuildConfig.VERSION_NAME)
+                                            Summary("适配系统", "ColorOS 17")
+                                            UiText("COUI 2.0.0 · LSPosed API 102", 13, muted = true)
+                                        }
+                                        else -> WorkbenchEditor(currentDetail, destination.parameterId, draft,
+                                            { editor.draft = it }, ::testNotification, ::restart)
                                     }
-                                    }
+                                }
                             }
+                            if (home) ManagementSheet(management, { management = false }, !busy && !restartState.running,
+                                { management = false; openDestination(SettingsDestination(it)) },
+                                { management = false; restart() })
                             if (home && searchState.isResultsVisible) {
                                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
                                     .topAppBarSearchResults(searchState),

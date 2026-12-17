@@ -214,7 +214,7 @@ final class SystemSettingsHook {
         switch (key) {
             case "cloud": return "settings_cloud_service_ic";
             case "cloud_lock": return "settings_lock_ic";
-            case "cloud_notification": case "notification": return "ic_notifications";
+            case "cloud_notification": case "notification": case "notifications": return "ic_notifications";
             case "banner": return "ic_notification_peek";
             case "volume": case "qs_music": return "settings_sound_settings_ic";
             case "status_clock": return "ic_clock_black_24dp";
@@ -379,7 +379,7 @@ final class SystemSettingsHook {
                         Object current = fragment.get();
                         if (current == null || !(Boolean)Reflect.callMethod(current, "isAdded")) return;
                         snapshot = result; lastSnapshot = result; loaded = true; failure = null;
-                        if (controls.isEmpty() && status == null) build(current); else apply();
+                        if (controls.isEmpty() && pageLinks.isEmpty() && status == null) build(current); else apply();
                         if (completed != null) completed.run();
                     });
                 } catch (Throwable error) {
@@ -411,7 +411,8 @@ final class SystemSettingsHook {
             controls.clear(); actions.clear(); sections.clear(); pageLinks.clear(); status = null;
             Context context = context(host);
             page = ((Bundle)Reflect.callMethod(host, "getArguments")).getString(MARKER, "home");
-            if (java.util.Arrays.asList("panel", "cards", "notifications", "banner").contains(page)) page = "center";
+            if ("panel".equals(page) || "cards".equals(page)) page = "center";
+            if ("banner".equals(page)) page = "notifications";
             Object screen = Reflect.callMethod(Reflect.callMethod(host, "getPreferenceManager"), "createPreferenceScreen", context);
             Bundle pages = snapshot.getBundle("pages");
             // Show the module status row only on the home page. Deep category pages start
@@ -426,7 +427,7 @@ final class SystemSettingsHook {
             Map<String, Object> groups = new LinkedHashMap<>();
             ArrayList<Bundle> fields = snapshot.getParcelableArrayList("fields", Bundle.class);
             if (fields != null) for (Bundle field : fields) {
-                if (!page.equals(field.getString("page"))) continue;
+                if (!page.equals(SystemSettingsCatalog.INSTANCE.nativePage(field))) continue;
                 String key = field.getString("key");
                 Object value = snapshot.getBundle("values").get(key);
                 String type = field.containsKey("choices") ? "com.oplus.settings.widget.preference.RestrictedMenuPreference" :
@@ -493,29 +494,51 @@ final class SystemSettingsHook {
                     addSlider(context, group, field, "thunder:" + key + ":slider");
                 }
             }
+            java.util.List<String> children = SystemSettingsCatalog.INSTANCE.getNativeSubpages().get(page);
+            if (children != null) {
+                Object area = category(loader, context, screen, "thunder:children:" + page,
+                    "center".equals(page) ? "磁贴类型" : "");
+                for (String key : children) {
+                    String title = StyleGroups.INSTANCE.group(key).getTitle().replaceFirst("样式$", "");
+                    String summary = switch (key) {
+                        case "cloud" -> "状态栏胶囊、展开卡片和动效";
+                        case "cloud_lock", "cloud_notification" -> "背景材质和圆角";
+                        case "status_layout" -> "左右边距、中间留白和时钟压缩";
+                        case "status_clock" -> "时间格式、日期和字体";
+                        case "status_icons" -> "图标方案、双卡信号和图标隐藏";
+                        default -> null;
+                    };
+                    addPage(context, area, "group:" + key, key, title, summary);
+                }
+            }
             if ("home".equals(page)) {
                 for (Map.Entry<String, java.util.List<String>> entry : SystemSettingsCatalog.INSTANCE.getAreaSections().entrySet()) {
                     Object area = category(loader, context, screen, "thunder:area:" + entry.getValue().get(0), entry.getKey());
                     for (String key : entry.getValue()) {
                         String title = pages.getString(key);
                         if (title == null) continue;
-                        Object pref = jump(loader, context, "thunder:page:" + key, title, false);
-                        icon(context, pref, pageIcon(key));
-                        Reflect.callMethod(pref, "setSummary", SystemSettingsCatalog.INSTANCE.getAreaDescriptions().get(key));
-                        pageLinks.put(pref, key);
-                        click(pref, loader, () -> open(context, key, title));
-                        Reflect.callMethod(area, "addPreference", pref);
+                        addPage(context, area, key, key, title, SystemSettingsCatalog.INSTANCE.getAreaDescriptions().get(key));
                     }
                 }
-                Object maintenance = category(loader, context, screen, "thunder:maintenance", "维护");
+                Object maintenance = category(loader, context, screen, "thunder:maintenance", "");
                 Object tools = jump(loader, context, "thunder:tools", "配置与维护", false);
                 icon(context, tools, pageIcon("tools"));
-                Reflect.callMethod(tools, "setSummary", "备份、导入与恢复默认配置");
+                Reflect.callMethod(tools, "setSummary", "模块状态、配置备份和恢复默认");
                 click(tools, loader, () -> open(context, "tools", "配置与维护"));
                 Reflect.callMethod(maintenance, "addPreference", tools);
             } else if ("tools".equals(page)) buildTools(context, screen);
             Reflect.callMethod(host, "setPreferenceScreen", screen);
             apply();
+        }
+        void addPage(Context context, Object area, String destination, String iconKey, String title, String summary) {
+            Object pref = jump(loader, context, "thunder:page:" + destination, title, false);
+            if (summary != null) {
+                icon(context, pref, pageIcon(iconKey));
+                Reflect.callMethod(pref, "setSummary", summary);
+            }
+            pageLinks.put(pref, destination);
+            click(pref, loader, () -> open(context, destination, title));
+            Reflect.callMethod(area, "addPreference", pref);
         }
         void enableListMotion() {
             Object host = fragment.get();
@@ -812,13 +835,19 @@ final class SystemSettingsHook {
                 Reflect.callMethod(section, "setVisible", visible);
             }
             for (Map.Entry<Object, String> link : pageLinks.entrySet()) {
-                int count = 0, total = 0;
-                for (StyleGroups.Group group : StyleGroups.INSTANCE.getGroups()) {
-                    if (!link.getValue().equals(group.getPage())) continue;
-                    total++;
-                    if (values.getBoolean("style_" + group.getKey())) count++;
+                String destination = link.getValue();
+                String label = "";
+                if (loaded && values.getBoolean("enabled")) {
+                    if (destination.startsWith("group:")) {
+                        label = values.getBoolean("style_" + destination.substring(6)) ? "已开启" : "跟随系统";
+                    } else {
+                        int count = 0;
+                        for (StyleGroups.Group group : StyleGroups.INSTANCE.getGroups())
+                            if (destination.equals(group.getPage()) && values.getBoolean("style_" + group.getKey())) count++;
+                        if (count > 0) label = "已开 " + count + " 组";
+                    }
                 }
-                Reflect.callMethod(link.getKey(), "setAssignment", !loaded ? "" : values.getBoolean("enabled") ? "已开启 " + count + "/" + total : "已暂停");
+                Reflect.callMethod(link.getKey(), "setAssignment", label);
             }
             restoreColor(null);
             enableListMotion();

@@ -31,7 +31,6 @@ internal fun SettingsScaffold(
     searchState: TopAppBarSearchState?,
     toolbarContent: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit,
-    bottomBar: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val colors = COUITheme.colorScheme
@@ -75,12 +74,9 @@ internal fun SettingsScaffold(
                 } else {
                     TopAppBar(title = title, color = barColor, glow = glow, scrollBehavior = scrollBehavior,
                         navigationIcon = navigationIcon, actions = actions, searchState = searchState, bottomContent = toolbarContent,
-                        expandedHeight = 116.dp, largeTitleFontSize = 40.sp)
+                        expandedHeight = 116.dp, largeTitleFontSize = 40.sp, titlePadding = 24.dp, largeTitleBottomMargin = 18.dp)
                 }
             }
-        },
-        bottomBar = {
-            CompositionLocalProvider(LocalMaterialBackdrop provides barMaterial) { bottomBar() }
         },
         snackbarHost = { SnackbarHost(state = snackbar) },
     ) { padding ->

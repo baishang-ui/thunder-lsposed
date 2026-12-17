@@ -8,19 +8,32 @@ internal object SystemSettingsCatalog {
         val range: IntRange? = null, val choices: List<String>? = null,
         val color: Boolean = false, val dependency: String? = null, val bit: Int = 0,
         val choiceValues: List<Int>? = null)
-    val pages = linkedMapOf("cloud" to "流体云", "center" to "通控中心", "volume" to "音量面板",
-        "status" to "状态栏", "gesture" to "手势条")
+    val pages = linkedMapOf("center" to "控制中心", "notifications" to "通知与横幅",
+        "status" to "状态栏", "cloud" to "流体云", "volume" to "音量面板", "gesture" to "手势条")
     val areaSections = linkedMapOf(
-        "面板与声音" to listOf("center", "volume"),
-        "状态与导航" to listOf("cloud", "status", "gesture")
+        "下拉面板" to listOf("center", "notifications"),
+        "顶部信息" to listOf("status", "cloud"),
+        "声音与导航" to listOf("volume", "gesture")
     )
     val areaDescriptions = mapOf(
-        "center" to "背景、通知条、横幅与磁贴",
-        "volume" to "尺寸、入场、展开方式与材质",
-        "cloud" to "胶囊、卡片、锁屏与通知中心",
-        "status" to "布局、时钟与图标显示",
-        "gesture" to "显示、尺寸、材质与底部占位"
+        "center" to "下拉背景、磁贴和亮度条",
+        "notifications" to "通知卡片、左右边距和横幅",
+        "volume" to "音量条、弹出动画和展开面板",
+        "cloud" to "胶囊、展开卡片、锁屏和通知中心",
+        "status" to "布局间距、时钟和图标",
+        "gesture" to "显示、底部留白和手势条外观"
     )
+    val tileGroups = StyleGroups.groups.filter { it.page == "center" && it.key.startsWith("qs_") }.map { it.key }
+    val nativeSubpages = mapOf(
+        "center" to tileGroups,
+        "cloud" to listOf("cloud", "cloud_lock", "cloud_notification"),
+        "status" to listOf("status_layout", "status_clock", "status_icons")
+    )
+    fun nativePage(field: Bundle): String {
+        val page = requireNotNull(field.getString("page"))
+        val group = field.getString("style_group")
+        return if (group != null && group in nativeSubpages[page].orEmpty()) "group:$group" else page
+    }
     val fields = buildList {
         fun flag(key: String, title: String, page: String, dependency: String? = null) {
             add(Field(key, title, page, dependency = dependency))
@@ -109,17 +122,19 @@ internal object SystemSettingsCatalog {
         add(Field("gesture_light_color", "亮色手势条", "gesture", color = true, dependency = "gesture_colors"))
         add(Field("gesture_dark_color", "暗色手势条", "gesture", color = true, dependency = "gesture_colors"))
     }
-    .map { if (it.page in setOf("panel", "cards", "notifications", "banner")) it.copy(page = "center") else it }
+    .map { if (it.page == "home") it else it.copy(page = StyleGroups.group(StyleGroups.forField(it.key)).page) }
     // Legacy storage flags remain accepted for compatibility; their effective value is
     // presented as one control, just as in the standalone app.
-    private val internalControls = setOf("cloud_lock_style", "cloud_app_color", "cloud_app_color_strength_enabled", "status_bar_clock", "gesture_style")
+    private val internalControls = setOf("cloud_lock_style", "cloud_app_color", "cloud_app_color_strength_enabled", "status_bar_clock", "gesture_style",
+        "volume_panel_blur", "volume_panel_radius", "volume_panel_tint", "volume_panel_color")
     private fun section(f: Field): String = if (f.page == "home") "" else StyleGroups.group(StyleGroups.forField(f.key)).title
     private fun subsection(f: Field): String {
         if (f.key.startsWith("style_")) return ""
         return when (StyleGroups.forField(f.key)) {
             "volume" -> when {
-                f.key.startsWith("volume_bar_") -> "音量条与按钮材质"
-                f.key.startsWith("volume_panel_") -> "展开面板材质"
+                f.key.startsWith("volume_bar_corner") -> "音量条与按钮圆角"
+                f.key.startsWith("volume_bar_") -> "共用背景材质"
+                f.key.startsWith("volume_panel_") -> "展开面板圆角"
                 f.key == "volume_compact" || f.key == "volume_liquid_entrance" -> "动画与展开"
                 else -> "音量条尺寸"
             }
@@ -144,10 +159,8 @@ internal object SystemSettingsCatalog {
         }
     }
     private fun heading(f: Field): String = when (f.key) {
-        "enabled" -> "效果总开关"
-        "style_panel" -> "面板背景"
-        "style_notification" -> "通知与横幅"
-        "style_qs_small" -> "磁贴样式"
+        "style_notification" -> "通知卡片"
+        "style_banner" -> "悬浮横幅"
         else -> subsection(f)
     }
     /** Conditions match HookConfig semantics, including parents of dependent options. */
@@ -207,6 +220,8 @@ internal object SystemSettingsCatalog {
         })
         if (f.key == "status_bar_icon_style") putString("description", "更改后需重启系统界面，包括切回系统默认")
         if (f.key == "volume_size") putString("description", "侧边按钮的边长跟随音量条宽度")
+        if (f.key == "volume_bar_blur") putString("description", "音量条、按钮和展开面板共用模糊和混色")
+        if (f.key == "volume_liquid_entrance") putString("description", "按音量键时从屏幕边缘展开，跟随系统动画缩放")
         if (f.key == "volume_compact") putString("description", "沿侧边音量条展开，保留声音模式与勿扰")
         putBoolean("color", f.color); putInt("bit", f.bit)
         f.range?.let { putInt("min", it.first); putInt("max", it.last) }
@@ -221,8 +236,12 @@ internal object SystemSettingsCatalog {
         if (f.key in listOf("cloud_lock_blur", "cloud_lock_tint")) putString("description", "关闭即保留系统对应效果")
     } })
     fun patch(current: Settings, key: String, value: Any?, bit: Int): Settings {
-        validate(key, value, bit)
         val b = current.bundle()
+        write(b, key, value, bit)
+        return Settings.from(b)
+    }
+    fun write(b: Bundle, key: String, value: Any?, bit: Int) {
+        validate(key, value, bit)
         if (key.startsWith("cloud_lock_") && key != "cloud_lock_style") {
             b.putInt("cloud_lock_style", 2)
         }
@@ -235,7 +254,6 @@ internal object SystemSettingsCatalog {
             value is Boolean -> b.putBoolean(key, value)
             value is Int -> b.putInt(key, value)
         }
-        return Settings.from(b)
     }
     fun validate(key: String, value: Any?, bit: Int) {
         val field = fields.firstOrNull { it.key == key && it.bit == bit }

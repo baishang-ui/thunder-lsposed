@@ -484,6 +484,8 @@ public final class VolumePanelCheck {
         var writer=new com.oplus.systemui.volume.utils.material.VolumeBlurConfigWriter();
         HookCallback.Param remap=before(BASE+"utils.material.VolumeBlurConfigWriter#writeSideAccessoryPlatform",writer,new Object(),new android.content.Context(),new Object(),.6f,zenControl);
         check(remap.returnEarly&&writer.barWrites==1,"native DND button size/theme updates retain BAR_BACKGROUND instead of replacing it with SIDE_ACCESSORY material");
+        HookCallback.Param panelWrite=before(BASE+"utils.material.VolumeBlurConfigWriter#writePanelPlatform",writer,new Object(),new android.content.Context(),new Object(),true);
+        check(panelWrite.returnEarly&&writer.barWrites==2,"expanded panel uses the native bar material writer");
         check(!before(BASE+"utils.material.VolumeBlurConfigWriter#writeSideAccessoryPlatform",writer,new Object(),new android.content.Context(),new Object(),.6f,new View()).returnEarly,"other native volume side buttons keep their own material policy");
         check(segments.indicatorView.getBackground() instanceof com.oplusos.systemui.common.view.SmoothCornersGradientDrawable,"sound selection uses native volume progress material");
         for(View selection:new View[]{segments.indicatorView,zenControl.getChildAt(0)}) {
@@ -599,11 +601,11 @@ public final class VolumePanelCheck {
         Api102Runtime.callbacks.get(BASE+"utils.material.VolumeBlurManager#getVolumePanelBackground").after(plainFactory);
         Drawable smoothFlat=(Drawable)plainFactory.getResult();smoothFlat.setBounds(panelAuto.getBounds());smoothFlat.draw(new Canvas());
         check(((android.graphics.Path)Reflect.getObjectField(smoothFlat,"clip")).smooth&&plainPanel.getCornerRadius()==77,"default panel flat material uses native smooth clipping and restores the underlying circular radius");
-        defaults.putBoolean("volume_panel_tint",true);defaults.putInt("volume_panel_color",0x44112233);CloudCheck.config(defaults);
+        defaults.putBoolean("volume_bar_tint",true);defaults.putInt("volume_bar_color",0x44112233);CloudCheck.config(defaults);
         smoothFlat.draw(new Canvas());
         Object smoothFill=Reflect.getObjectField(smoothFlat,"fill");
         check(smoothFill instanceof com.oplusos.systemui.common.view.SmoothCornersGradientDrawable&&Reflect.getObjectField(smoothFill,"weight").equals(3f),"tinted panel fill uses the native smooth drawable rather than intersecting a circular fill");
-        defaults.putBoolean("volume_panel_tint",false);CloudCheck.config(defaults);
+        defaults.putBoolean("volume_bar_tint",false);CloudCheck.config(defaults);
         before(BAR+"#onMeasure",row.slider,0,0);check(row.slider.mBackgroundRadius<=row.slider.mBackgroundWidth/2,"compact sizing without custom corners keeps native radius within track width");
         d.volumeListAdapter.count=1;CloudCheck.after(BASE+"VolumeListAdapter#switchToDataSourcePanel",d.volumeListAdapter,null,false);
         d.mDialogView.getBackground().draw(new Canvas());

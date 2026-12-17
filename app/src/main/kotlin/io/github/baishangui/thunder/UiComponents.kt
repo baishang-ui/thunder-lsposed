@@ -22,6 +22,7 @@ import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.PreferenceCategoryMarginStartType
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -49,7 +50,7 @@ internal fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable C
 @Composable
 internal fun SettingsMenuGroup(title: String?, content: CardListGroupScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        if (title != null) PreferenceCategory(title)
+        if (title != null) PreferenceCategory(title, marginStartType = PreferenceCategoryMarginStartType.Small)
         Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
             CardListGroup(content = content)
         }
@@ -59,18 +60,6 @@ internal fun SettingsMenuGroup(title: String?, content: CardListGroupScope.() ->
 @Composable
 internal fun SettingsMenuItem(title: String, summary: String, icon: ImageVector, onClick: () -> Unit) {
     ArrowPreference(title = title, summary = summary, startAction = { SettingsIcon(icon) }, onClick = onClick)
-}
-
-@Composable
-internal fun SettingsAction(text: String, modifier: Modifier = Modifier, enabled: Boolean = true,
-    leadingIcon: ImageVector? = null, onClick: () -> Unit) {
-    Button(onClick, modifier, enabled = enabled) {
-        if (leadingIcon != null) {
-            Icon(leadingIcon, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(text, style = COUITheme.textStyles.buttonL)
-    }
 }
 
 internal class ControlHistory {
@@ -94,10 +83,8 @@ internal fun <T : Any> rememberControlEdit(key: String, value: T, change: (T) ->
     val apply by rememberUpdatedState(change)
     return remember(history, key) {
         { next ->
-            if (next != current) {
-                history.record(key, current, next)
-                apply(next)
-            }
+            history.record(key, current, next)
+            apply(next)
         }
     }
 }
@@ -137,18 +124,12 @@ internal fun SettingsDialog(title: String, dismiss: () -> Unit, positive: Dialog
         backgroundModifier = blur ?: Modifier,
         backgroundColor = if (blur == null) DialogDefaults.backgroundColor() else Color.Transparent,
         materialStroke = blur != null) {
-        SettingsDialogBody(positive, negative, neutral, content)
-    }
-}
-
-@Composable
-internal fun SettingsDialogBody(positive: DialogButtonBarAction?, negative: DialogButtonBarAction?,
-    neutral: DialogButtonBarAction? = null, content: @Composable ColumnScope.() -> Unit) {
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * .64f).dp
-    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-        DialogButtonBar(negative = negative, positive = positive, neutral = neutral)
+        val maxHeight = (LocalConfiguration.current.screenHeightDp * .64f).dp
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+            Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            DialogButtonBar(negative = negative, positive = positive, neutral = neutral)
+        }
     }
 }

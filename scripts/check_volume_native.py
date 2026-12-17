@@ -14,14 +14,15 @@ logger.remove()
 base = 'Lcom/oplus/systemui/volume/'
 required = {
     base+'view/OplusVolumeDialogView;': (
-        {'initDialog', 'updateRowsH', 'showSliderVolume', 'updateState', 'adaptThemeDrawable', 'expandPanel', 'resetSliderState','getIconHalfDelta','startBtnThickAnim','getMIsDefaultVolumeTheme'},
+        {'initDialog', 'updateRowsH', 'showSliderVolume', 'updateState', 'adaptThemeDrawable', 'resetSliderState','getIconHalfDelta','startBtnThickAnim','getMIsDefaultVolumeTheme'},
         {'volumeInteractor','volumeListAdapter','mDialogView','mVolumeRecyclerview','mSettingsButton','mMoreRowStreamLl','mAppVolumeAdjustFl','mODICaptionsView','mVolumePanelTitleIcon','mVolumePanelTitleText','mVolumePanelTipsText','mVolumeSettingText','mSnackBar'}),
     base+'view/OplusVolumeDialogView$CustomDialog;': ({'dispatchTouchEvent'}, {'this$0'}),
     base+'OplusVolumeDialogImpl;': ({'getActiveRow','dismissH$1','destroy','onConfigChanged','onThemeChanged','onUiModeChanged','rescheduleTimeoutH'}, {'mRows','mOplusVolumeDialogView','mController','mState','mExpanded'}),
     base+'view/OplusVolumeRow;': (set(), {'slider','sliderFrame','view'}),
     base+'VolumeListAdapter;': ({'switchToDataSourcePanel','onBindViewHolder','getPanelShowList'}, set()),
     base+'anim/VolumeItemAnimator;': ({'getEndX','getTranslationY','resolvePanelStartTranslationX','animateAddImpl','animateMoveImpl','runPendingAnimations'}, {'adapter','cachedPanelBiasTranslationY'}),
-    base+'utils/material/VolumePlatformBlurHostHelper;': ({'mountPanelBackground','createPanelBackgroundIfNeeded','applyBarPanelBottomProgress'}, {'deps'}),
+    base+'utils/material/VolumePlatformBlurHostHelper;': ({'mountPanelBackground','applyBarPanelBottomProgress'}, set()),
+    base+'utils/material/VolumeBlurConfigWriter;': ({'writePanelPlatform','writeBarPlatform'}, set()),
     base+'utils/material/VolumeBlurManager;': ({'getVolumeBarBackground','getVolumeSettingsButtonBackground','getVolumeSideAccessoryBackground','getVolumePanelBackground','applyVolumeBarPanelBottomAmount','applyPlatformBlurMixAfterConfigWrite','applyVolumeBarProgressMixColors','applySettingsButtonMixColors','hotUpdateStaticPlatformLightAndStroke','syncVolumeBarPlatformLightBounds','syncVolumeBarProgressCorner'}, {'INSTANCE'}),
     base+'utils/material/OplusVolumeBlurDrawableFinder;': ({'findAutoBlurDrawable'}, set()),
     base+'OplusVolumeSeekBar;': ({'onAttachedToWindow','onMeasure','onDraw','draw','preCalcMaterialClipPath'}, set()),
@@ -82,7 +83,12 @@ with ZipFile(args.apk) as apk:
         if entry.endswith('.dex'):
             dex = DEX(apk.read(entry))
             for cls in dex.get_classes():
-                if cls.get_name() in required: classes[cls.get_name()] = cls
+                if cls.get_name() in required or cls.get_name() == base+'utils/material/VolumeBgBlurHost;': classes[cls.get_name()] = cls
+modern = base+'utils/material/VolumeBgBlurHost;' in classes
+required[base+'view/OplusVolumeDialogView;'][0].add('performPanelExpand' if modern else 'expandPanel')
+helper = required[base+'utils/material/VolumePlatformBlurHostHelper;']
+helper[0].add('initPanelOnAttach' if modern else 'createPanelBackgroundIfNeeded')
+helper[1].add('host' if modern else 'deps')
 count = 0
 for name, (methods, fields) in required.items():
     assert name in classes, f'Missing class {name}'

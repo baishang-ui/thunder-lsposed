@@ -135,12 +135,11 @@ final class QsCornerHook {
                     Object shape=provider(Reflect.callMethod(background,"getPathProvider"),true,background);
                     if(shape==null||!roundRect.isInstance(shape))return;
                     float radius=((Number)Reflect.callMethod(shape,"getCornerRadius")).floatValue();
-                    boolean full=fullCorners(shape);
                     float[] saved=new float[5];System.arraycopy(values,6,saved,0,5);
                     p.setObjectExtra("media-light",new Object[]{params,values,saved,Reflect.getIntField(params,"uCornerType")});
                     for(int i=6;i<10;i++)values[i]=radius;
-                    values[10]=full?1f:SMOOTH_WEIGHT;
-                    Reflect.setIntField(params,"uCornerType",full?1:2);
+                    values[10]=SMOOTH_WEIGHT;
+                    Reflect.setIntField(params,"uCornerType",2);
                     dirtyMedia(params);
                     ShadeHook.resourceHit("qs-media-corners");
                 }
@@ -277,10 +276,9 @@ final class QsCornerHook {
         }
         return adapter;
     }
-    static Object smoothCornerType(Object original,Object shape) {
-        String selected=fullCorners(shape)?"FULL":"G2";
+    static Object smoothCornerType(Object original) {
         if(original instanceof Enum<?>)for(Object value:((Enum<?>)original).getDeclaringClass().getEnumConstants())
-            if(selected.equals(((Enum<?>)value).name()))return value;
+            if("G2".equals(((Enum<?>)value).name()))return value;
         return original;
     }
     static void trackTile(Object tile) {
@@ -374,8 +372,15 @@ final class QsCornerHook {
         return owner instanceof Drawable?(Drawable)owner:null;
     }
     private static float selectedRadius(android.graphics.Rect bounds,Object owner) {
-        if(bounds==null||bounds.isEmpty())return radius(owner);
-        return Math.min(radius(owner),Math.min(bounds.width(),bounds.height())*.5f);
+        float requested=radius(owner);
+        if(bounds==null||bounds.isEmpty())return requested;
+        return boundedRadius(requested,Math.min(bounds.width(),bounds.height())*.5f);
+    }
+    static float boundedRadius(float requested,float half) {
+        float start=half*.8f;
+        if(requested<=start)return requested;
+        float excess=requested-start,room=half*.17f;
+        return start+room*excess/(room+excess);
     }
     private static float sliderRadius(Object view) {
         return selectedRadius((android.graphics.Rect)Reflect.callMethod(view,"getBackgroundRect"),view);
@@ -439,15 +444,6 @@ final class QsCornerHook {
     static float blurRadius(Object shape,float fallback) {
         return shape!=null&&roundRect.isInstance(shape)?((Number)Reflect.callMethod(shape,"getCornerRadius")).floatValue():fallback;
     }
-    private static boolean fullCorners(Object shape) {
-        Drawable owner=geometryOwner(shape);
-        if(owner==null||owner.getBounds().isEmpty())return false;
-        float half=Math.min(owner.getBounds().width(),owner.getBounds().height())*.5f;
-        return blurRadius(shape,0f)>=half;
-    }
-    // The native G2 path becomes a circle/capsule at half the short edge. Its shader
-    // must switch with it: G2 stroke corners at that limit cut away the outer rim.
-    static float blurWeight(Object shape) {return fullCorners(shape)?1f:SMOOTH_WEIGHT;}
     static void beforeSlider(HookCallback.Param p) {
         if(!enabled(p.thisObject)||Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(p.thisObject,DRAWING)))return;
         p.setObjectExtra(DRAWING,true);

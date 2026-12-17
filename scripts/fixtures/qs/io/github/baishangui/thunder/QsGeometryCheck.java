@@ -202,12 +202,14 @@ public class QsGeometryCheck {
   var small=new GradientTileDrawable();small.pathProvider=nativeShape;small.setBounds(new android.graphics.Rect(8,12,168,172));
   var wide=new GradientTileDrawable();wide.pathProvider=nativeShape;wide.setBounds(new android.graphics.Rect(0,0,640,320));
   RoundRectOutlineProvider smallShape=null;
+  float previousSmall=-1,previousWide=-1;
   for(int value:new int[]{0,16,30,31,40,48,63,64}) {
    b.putInt("qs_card_corner",value);CloudCheck.config(b);
    smallShape=provider(WRAP,small);var wideShape=provider(WRAP,wide);
-   check(Math.abs(smallShape.cornerRadius-Math.min(80f,value*android.content.res.Resources.getSystem().getDisplayMetrics().density))<.001f,"1x1 dp radius follows value "+value+" with a geometric half-edge clamp");
-   check(wideShape!=smallShape&&Math.abs(wideShape.cornerRadius-Math.min(160f,value*android.content.res.Resources.getSystem().getDisplayMetrics().density))<.001f,"wide surface uses the same physical radius with its own provider at "+value);
-   check(smallShape.cornerRadius==Math.min(80f,value*android.content.res.Resources.getSystem().getDisplayMetrics().density)&&nativeShape.cornerRadius==28,"another surface cannot overwrite 1x1 geometry at "+value);
+   check(smallShape.cornerRadius>previousSmall&&smallShape.cornerRadius<80f,"1x1 stays adjustable at "+value);
+   check(wideShape!=smallShape&&wideShape.cornerRadius>previousWide&&wideShape.cornerRadius<160f,"wide surface stays adjustable at "+value);
+   check(nativeShape.cornerRadius==28,"native shape stays untouched at "+value);
+   previousSmall=smallShape.cornerRadius;previousWide=wideShape.cornerRadius;
   }
   b.putInt("qs_card_corner",20);CloudCheck.config(b);
   smallShape=provider(WRAP,small);
@@ -295,12 +297,12 @@ public class QsGeometryCheck {
    for(var card:cards) {
     var bg=(GradientTileDrawable)card.bgDrawable.getDrawable();
     var shape=provider(WRAP,bg);var transition=provider(LAYER,card.transitionDrawable);
-    float clamped=Math.min(expected,Math.min(bg.getBounds().width(),bg.getBounds().height())*.5f);
+    float clamped=QsCornerHook.boundedRadius(expected,Math.min(bg.getBounds().width(),bg.getBounds().height())*.5f);
     check(shape.cornerRadius==clamped&&transition.cornerRadius==clamped&&shape.cornerWeight==3&&transition.cornerWeight==3,
       card.getClass().getSimpleName()+" background and transition share the common radius and G2 weight at "+value);
    }
    var shape=provider(media.getClass().getName(),media);
-   check(shape.cornerRadius==expected&&shape.cornerWeight==3,"media/device card shares tile curvature at "+value);
+   check(shape.cornerRadius==QsCornerHook.boundedRadius(expected,200)&&shape.cornerWeight==3,"media/device card shares tile curvature at "+value);
   }
   b.putBoolean("qs_card_corner_enabled",false);CloudCheck.config(b);QsCornerHook.refresh();
   for(var card:cards)check(afterIfPresent(WRAP+"#getPathProvider",card.bgDrawable.getDrawable(),
@@ -404,7 +406,8 @@ public class QsGeometryCheck {
    for(boolean square:new boolean[]{true,false}) {
     var tile=new GradientTileDrawable();tile.setBounds(new android.graphics.Rect(0,0,square?shortSide:shortSide*2,shortSide));
     QsCornerHook.trackCard(tile);
-    for(int value:new int[]{24,28,30,31,32,40,48,64}) {
+    float previous=0;
+    for(int value=1;value<=64;value++) {
      b.putInt("qs_card_corner",value);CloudCheck.config(b);
      var shape=provider(WRAP,tile);
      var config=new BlurConfig();Reflect.setAdditionalInstanceField(config,"thunder.role","qs-card");
@@ -413,10 +416,11 @@ public class QsGeometryCheck {
      config.gradientStrokeCornerParam=nativeStroke;
      var frame=QsTintCheck.before(QsTintCheck.B+"ViewBlurProxy#applyConfigToPlatformBlur",new ViewBlurProxy(config));
      var stroke=(com.oplus.posteffect.params.CornerParams)config.gradientStrokeCornerParam;
-     boolean full=value*density>=shortSide*.5f;
-     check(stroke.getType()==(full?com.oplus.posteffect.params.CornerType.FULL:com.oplus.posteffect.params.CornerType.G2)
-         &&stroke.getWeight()==(full?1f:3f)&&stroke.getRadius()==Math.min(value*density,shortSide*.5f),
-       (square?"circle":"capsule")+" rim matches the background at "+value+" dp and short edge "+shortSide);
+     check(stroke.getType()==com.oplus.posteffect.params.CornerType.G2&&stroke.getWeight()==3f
+         &&stroke.getRadius()==shape.cornerRadius&&stroke.getRadius()<shortSide*.5f
+         &&stroke.getRadius()>previous&&stroke.getRadius()-previous<=density+.001f,
+       (square?"square":"wide")+" G2 rim follows every dp without snapping at "+value+" dp and short edge "+shortSide);
+     previous=stroke.getRadius();
      QsTintCheck.after(QsTintCheck.B+"ViewBlurProxy#applyConfigToPlatformBlur",frame);
      check(config.gradientStrokeCornerParam==nativeStroke,"stroke override restores native configuration");
     }

@@ -40,7 +40,7 @@ public final class VolumeLiquidEntranceCheck {
         HookCallback.Param enter=enter(owner,target,right?120:-120);
         check(target.getPivotX()==33&&target.getPivotY()==260,"entrance preserves native bar/button pivots and their vertical gap");
         long duration=(long)enter.args[1];
-        check(duration==520&&!root.getClipChildren(),"entrance captures clipping and the shorter native duration");
+        check(duration==400&&!root.getClipChildren(),"entrance captures clipping and the shorter native duration");
         Object nativeInterpolator=new Object();
         HookCallback.Param utility=before(ANIMATE,null,target,0L,duration,nativeInterpolator,0f,0f,1f,1f,null,null,null,13);
         utility.setResult(target.animator);after(ANIMATE,utility);
@@ -113,12 +113,12 @@ public final class VolumeLiquidEntranceCheck {
         float origin=target.getTranslationX();
         target.animator.frame(Math.round(.20f*duration),duration);
         accessory.animator.frame(Math.round(.20f*duration),duration);
-        check(Math.abs(target.getTranslationX()/origin-.655f)<.01f&&target.getScaleY()<.60f&&accessory.getTranslationX()==target.getTranslationX(),
+        check(Math.abs(target.getTranslationX()/origin-.737f)<.01f&&target.getScaleY()<.60f&&accessory.getTranslationX()==target.getTranslationX(),
                 "the bar and buttons pull together while the bar remains visibly short");
         bar.screenX=Math.round(restingX+target.getTranslationX());
         before(DRAW,helper.blurDrawable,new Canvas());
         check(!backend.balls.isEmpty()&&edge.height==initialHeight&&edge.posY==0,"liquid connection stays centered before release");
-        target.animator.frame(Math.round(.39f*duration),duration);bar.screenX=Math.round(restingX+target.getTranslationX());
+        target.animator.frame(Math.round(.45f*duration),duration);bar.screenX=Math.round(restingX+target.getTranslationX());
         check(Math.abs(target.getTranslationX()/origin-.25f)<.015f,"the initial pull flows straight into release without a held middle phase");
         before(DRAW,helper.blurDrawable,new Canvas());
         check(edge.height==initialHeight&&peerSize(backend)==edge.height,"both materials agree on the centered contact");
@@ -143,7 +143,7 @@ public final class VolumeLiquidEntranceCheck {
         check(initialUniforms.preCmpArray12[11]==40&&initialUniforms.preCmpArray12[14]==40,"both native protrusions start fully deformed");
         float previousDisplacement=40;
         for(float phase:new float[]{.15f,.3f,.5f,.7f,.85f,1f}) {
-            target.animator.frame(Math.round((.39f+.32f*phase)*duration),duration);
+            target.animator.frame(Math.round((.45f+.34f*phase)*duration),duration);
             bar.screenX=Math.round(restingX+target.getTranslationX());
             before(DRAW,helper.blurDrawable,new Canvas());
             var barUniforms=uniforms(backend);
@@ -233,7 +233,7 @@ public final class VolumeLiquidEntranceCheck {
         }
     }
     public static void main(String[] args)throws Throwable {
-        VolumeLiquidEntrance.install(VolumeLiquidEntranceCheck.class.getClassLoader());
+        VolumeLiquidEntrance.install(VolumeLiquidEntranceCheck.class.getClassLoader(),false);
         config(true,true);
         check(uniforms(new MetaBallBlurDrawable()).preCmpArray12[11]==40,"unrelated notification or cloud materials are untouched");
         PlatformBlurHelper idle=new PlatformBlurHelper(new OplusVolumeSeekBar());

@@ -17,14 +17,14 @@ public final class QsMediaGeometryCheck {
   for(int height:new int[]{200,800})for(int radius:new int[]{0,12,32,64}) {
    host.transitionDrawable.setBounds(new android.graphics.Rect(0,0,800,height));
    b.putInt("qs_card_corner",radius);CloudCheck.config(b);QsCornerHook.refresh();
-   float expected=Math.min(radius*density,height/2f);
+   float expected=QsCornerHook.boundedRadius(radius*density,height/2f);
    var shape=QsGeometryCheck.provider(QsGeometryCheck.LAYER,host.transitionDrawable);
    check(shape.cornerRadius==expected,"media path follows live dp radius and bounds");
    var light=host.transitionDrawable.mediaLightDrawable.params;
    var p=QsTintCheck.before(draw,host.transitionDrawable,new android.graphics.Canvas());
    for(int i=6;i<10;i++)check(light.uCommonArray[i]==expected,"media light corner matches background path");
-   check(light.uCommonArray[10]==(expected==height/2f?1f:3f),"media light uses bounded shape weight");
-   check(light.uCornerType==(expected==height/2f?1:2),"media light uses round capsule or G2 branch matching native path");
+   check(light.uCommonArray[10]==3f,"media light uses bounded shape weight");
+   check(light.uCornerType==2,"media light stays G2 across the former threshold");
    p.failure=new RuntimeException("native renderer failure");QsTintCheck.after(draw,p);
    check(light.uCommonArray[6]==47&&light.uCommonArray[10]==1.4f&&light.uCornerType==1,"media native shader values restore on draw failure");
    check(light.dirtyCommonArray&&light.dirtyConerType,"restored shader values upload on the following frame");

@@ -41,14 +41,44 @@ class SystemSettingsCatalogTest {
         val volume = catalog.schema().filter { it.getString("page") == "volume" }
         assertEquals(listOf("style_volume", "volume_size", "volume_height", "volume_width"),
             volume.take(4).map { it.getString("key") })
-        assertEquals(listOf("", "音量条尺寸", "动画与展开", "音量条与按钮材质", "展开面板材质"),
+        assertEquals(listOf("", "音量条尺寸", "动画与展开", "共用背景材质", "音量条与按钮圆角", "展开面板圆角"),
             volume.map { it.getString("subsection") }.distinct())
+        assertEquals(setOf("volume_panel_corner", "volume_panel_corner_enabled"),
+            volume.mapNotNull { it.getString("key") }.filter { it.startsWith("volume_panel_") }.toSet())
         SystemSettingsCatalog.validate("volume_width", 32, 0)
         SystemSettingsCatalog.validate("volume_width", 96, 0)
         assertThrows(IllegalArgumentException::class.java) { SystemSettingsCatalog.validate("volume_width", 31, 0) }
         assertThrows(IllegalArgumentException::class.java) { SystemSettingsCatalog.validate("volume_width", 97, 0) }
         SystemSettingsCatalog.validate("panel_color", 0xFF99AABB.toInt(), 0)
         SystemSettingsCatalog.validate("status_bar_hidden_icons", true, 512)
+    }
+    @Test fun bothMenusExposeEachStyleExactlyOnce() {
+        val catalog = SystemSettingsCatalog
+        assertEquals(catalog.pages.keys.toList(), catalog.areaSections.values.flatten())
+        assertEquals(catalog.areaSections, WorkbenchCatalog.areas.mapValues { (_, pages) -> pages.map { it.stylePage } })
+        val routes = catalog.nativeSubpages.values.flatten().map { "group:$it" }
+        assertEquals(routes.distinct(), routes)
+        val schema = catalog.schema()
+        assertTrue(schema.all { catalog.nativePage(it) in routes + catalog.pages.keys + "home" })
+        routes.forEach { route ->
+            val keys = schema.filter { catalog.nativePage(it) == route }.map { it.getString("key") }
+            assertEquals("style_${route.substringAfter(':')}", keys.first())
+            assertTrue(keys.size > 1)
+        }
+        val notifications = schema.filter { it.getString("page") == "notifications" }
+        assertEquals(setOf("notification", "banner"), notifications.map { it.getString("style_group") }.toSet())
+        assertEquals(4, catalog.tileGroups.size)
+        val parameters = WorkbenchCatalog.parameters
+        val appFields = schema.filter { it.containsKey("style_group") && !it.getString("key")!!.startsWith("style_") }
+        val adjustments = parameters.mapNotNull { it.adjustment }.toSet()
+        assertEquals(appFields.size, parameters.size + adjustments.size)
+        assertEquals(appFields.map { it.getString("key") }.toSet(), parameters.map { it.key }.toSet() + adjustments)
+        assertTrue(parameters.none { it.key in adjustments })
+        assertEquals(WorkbenchSection.entries.toSet(), parameters.map { it.section }.toSet())
+        parameters.forEach { parameter ->
+            assertEquals(StyleGroups.group(parameter.group).page, parameter.destination.page.stylePage)
+            assertSame(parameter, WorkbenchCatalog.parameter(parameter.id))
+        }
     }
     @Test fun cloudStylesUsePeerSwitchesAndConsolidateCapsule() {
         val schema = SystemSettingsCatalog.schema()

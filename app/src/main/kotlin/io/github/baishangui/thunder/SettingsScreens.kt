@@ -1,49 +1,75 @@
 package io.github.baishangui.thunder
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
+import io.github.suqi8.coui.kmp.layout.BottomSheetDefaults
+import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
-internal enum class SettingsPage(val title: String) {
-    Panel("通控中心"),
-    Volume("音量面板"),
-    Cloud("流体云"),
-    StatusBar("状态栏"),
-    GestureBar("手势条"),
-    Appearance("界面外观"),
-    Configuration("配置管理"),
-    About("关于 thunder"),
-    Runtime("运行报告");
+internal enum class SettingsPage(val stylePage: String? = null, private val managementTitle: String? = null) {
+    Panel("center"),
+    Notifications("notifications"),
+    StatusBar("status"),
+    Cloud("cloud"),
+    Volume("volume"),
+    GestureBar("gesture"),
+    Appearance(managementTitle = "界面外观"),
+    Configuration(managementTitle = "配置管理"),
+    Runtime(managementTitle = "运行报告"),
+    About(managementTitle = "关于 thunder");
 
-    val stylePage: String? get() = when (this) {
-        Cloud -> "cloud"; Panel -> "center"; Volume -> "volume"
-        StatusBar -> "status"; GestureBar -> "gesture"
-        else -> null
-    }
+    val title: String get() = managementTitle ?: SystemSettingsCatalog.pages.getValue(requireNotNull(stylePage))
     val icon: ImageVector get() = when (this) {
-        Cloud -> styleIcon("cloud"); Panel -> styleIcon("panel"); Volume -> styleIcon("volume")
+        Cloud -> COUIIcons.CloudFill
+        Panel -> COUIIcons.Layers
+        Volume -> COUIIcons.VolumeUp
+        Notifications -> COUIIcons.Messages
         StatusBar -> COUIIcons.HorizontalSplit
-        GestureBar -> styleIcon("gesture"); Appearance -> COUIIcons.Theme
+        GestureBar -> COUIIcons.Hide
+        Appearance -> COUIIcons.Theme
         Configuration -> COUIIcons.Backup; About -> COUIIcons.Info
         Runtime -> COUIIcons.Report
     }
     val description: String get() = when (this) {
-        Cloud, Panel, Volume, StatusBar, GestureBar -> SystemSettingsCatalog.areaDescriptions.getValue(requireNotNull(stylePage))
+        Cloud, Panel, Notifications, Volume, StatusBar, GestureBar -> SystemSettingsCatalog.areaDescriptions.getValue(requireNotNull(stylePage))
         Appearance -> "明暗模式、壁纸取色与自定义配色"
         Configuration -> "备份、迁移与恢复你的配置"
         About -> "thunder · ColorOS 17 外观调整"
-        Runtime -> "查看模块连接与配置同步状态"
+        Runtime -> "模块连接、Root 权限和配置同步状态"
     }
 }
 
-@Composable internal fun PreferencesMenu(settings: Settings, open: (SettingsPage) -> Unit) {
-    SettingsMenuGroup("偏好与配置") {
-        item { SettingsMenuItem("界面外观", "${listOf("跟随系统", "浅色模式", "深色模式")[settings.theme]} · ${SettingsPage.Appearance.description}",
-            COUIIcons.Theme) { open(SettingsPage.Appearance) } }
-        item { SettingsMenuItem("配置管理", "导入、导出与恢复默认", COUIIcons.Backup) { open(SettingsPage.Configuration) } }
+@Composable
+internal fun ManagementSheet(show: Boolean, dismiss: () -> Unit, canRestart: Boolean,
+    open: (SettingsPage) -> Unit, restart: () -> Unit) {
+    val blur = settingsPanelBlur(MaterialBlurDefaults::bottomSheet)
+    OverlayBottomSheet(show = show, title = stringResource(R.string.workbench_management),
+        showDragHandle = true, onDismissRequest = dismiss, backgroundModifier = blur ?: Modifier,
+        backgroundColor = if (blur == null) BottomSheetDefaults.backgroundColor() else Color.Transparent,
+        materialStroke = blur != null) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            CardListGroup {
+                SettingsPage.entries.filter { it.stylePage == null }.forEach { page ->
+                    item(page) { SettingsMenuItem(page.title, page.description, page.icon) { open(page) } }
+                }
+                item {
+                    BasicComponent(title = stringResource(R.string.workbench_restart), enabled = canRestart,
+                        startAction = { SettingsIcon(COUIIcons.Refresh) }, onClick = restart)
+                }
+            }
+        }
     }
 }
 

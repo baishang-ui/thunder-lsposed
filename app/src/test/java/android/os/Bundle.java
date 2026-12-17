@@ -16,6 +16,7 @@ public class Bundle {
     public void putBooleanArray(String key, boolean[] value) { values.put(key, value); }
     public boolean[] getBooleanArray(String key) { return (boolean[])values.get(key); }
     public void putIntArray(String key, int[] value) { values.put(key, value); }
+    public int[] getIntArray(String key) { return (int[])values.get(key); }
     public boolean getBoolean(String key) { return getBoolean(key, false); }
     public long getLong(String key,long fallback) { return values.containsKey(key)?(Long)values.get(key):fallback; }
     public void putLong(String key,long value) { values.put(key,value); }

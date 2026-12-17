@@ -6,6 +6,8 @@ public class CardView extends android.view.View {
     public Background getBgView(){return bg;}
     public void setLeftTopRightBottomForBlur(android.graphics.Rect r){bg.bounds=r;}
     public static class Background extends android.view.View {
+        public float lastAlpha=1;
+        public void setBlurRadiusFollowAlpha(float alpha){lastAlpha=alpha;}
         public com.oplus.view.ViewRootManager c=new com.oplus.view.ViewRootManager(this);
         public android.graphics.Rect bounds;
         public android.graphics.Rect getBounds(){return bounds;}

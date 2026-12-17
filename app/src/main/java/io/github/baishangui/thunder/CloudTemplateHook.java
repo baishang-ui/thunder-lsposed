@@ -54,29 +54,29 @@ final class CloudTemplateHook {
     private record Alpha(float[] values,int index,float original) {
         void restore(){values[index]=original;}
     }
-    static synchronized void install(ClassLoader loader) {
+    static synchronized void install(ClassLoader loader,boolean modern) {
         if(installed.containsKey(loader))return;
         installed.put(loader,true);
         // H also serves notification templates. Keep its resource-derived baseline
         // native; select cloud geometry at the owning view, after reparenting.
-        bind("native-geometry",() -> Api102Runtime.findAndHookMethod("com.heytap.log.strategy.f",loader,"H",
+        bind("native-geometry",() -> Api102Runtime.findAndHookMethod(modern?CloudHook.R8+"ld0":"com.heytap.log.strategy.f",loader,modern?"w":"H",
             android.content.Context.class,int.class,boolean.class,new HookCallback() {
                 @Override protected void beforeHookedMethod(Param p){CloudHook.beginNativeCorners();}
                 @Override protected void afterHookedMethod(Param p){CloudHook.endNativeCorners();}
             }));
         // SingleCardPage owns a plain ViewGroup root. Its content clip and XML
         // foreground stroke are separate from CardBackgroundView and media light.
-        bind("page-surface",() -> Api102Runtime.hookAllConstructors(Reflect.findClass(BASE+"page.entity.t",loader),new HookCallback() {
+        bind("page-surface",() -> Api102Runtime.hookAllConstructors(Reflect.findClass(BASE+(modern?"page.entity.d":"page.entity.t"),loader),new HookCallback() {
             @Override protected void afterHookedMethod(Param p){if(!p.hasThrowable())trackPage(p.thisObject);}
         }));
-        bind("page-surface-update",() -> Api102Runtime.findAndHookMethod(BASE+"page.entity.s",loader,"a",
+        bind("page-surface-update",() -> Api102Runtime.findAndHookMethod(modern?CloudHook.R8+"jf1":BASE+"page.entity.s",loader,"a",
             Object.class,"kotlin.coroutines.Continuation",new HookCallback() {
-                @Override protected void afterHookedMethod(Param p){if(!p.hasThrowable())trackPage(Reflect.getObjectField(p.thisObject,"c"));}
+                @Override protected void afterHookedMethod(Param p){if(!p.hasThrowable())trackPage(Reflect.getObjectField(p.thisObject,modern?"d":"c"));}
             }));
-        bind("media-stroke",() -> Api102Runtime.findAndHookMethod(BASE+"component.view.CustomLottieView",loader,"i",Canvas.class,mediaGeometry(false)));
-        bind("media-outline",() -> Api102Runtime.findAndHookMethod(BASE+"component.view.c",loader,"getOutline",
-            View.class,android.graphics.Outline.class,mediaGeometry(true)));
-        bind("light",() -> Api102Runtime.findAndHookMethod(BASE+"component.light.f",loader,"draw",Canvas.class,new HookCallback(){
+        bind("media-stroke",() -> Api102Runtime.findAndHookMethod(BASE+"component.view.CustomLottieView",loader,modern?"j":"i",Canvas.class,mediaGeometry(false,modern)));
+        bind("media-outline",() -> Api102Runtime.findAndHookMethod(BASE+(modern?"component.view.a":"component.view.c"),loader,"getOutline",
+            View.class,android.graphics.Outline.class,mediaGeometry(true,modern)));
+        bind("light",() -> Api102Runtime.findAndHookMethod(BASE+(modern?"component.light.b":"component.light.f"),loader,"draw",Canvas.class,new HookCallback(){
             @Override protected void beforeHookedMethod(Param p) {
                 if(!background((Drawable)p.thisObject))return;
                 Object params=Reflect.getObjectField(p.thisObject,"e");
@@ -121,7 +121,7 @@ final class CloudTemplateHook {
                 dirty(p.getObjectExtra("params"));
             }
         }));
-        bind("pulse",() -> Api102Runtime.findAndHookMethod(BASE+"animator.drawable.b",loader,"draw",Canvas.class,new HookCallback(){
+        bind("pulse",() -> Api102Runtime.findAndHookMethod(modern?CloudHook.R8+"h60":BASE+"animator.drawable.b",loader,"draw",Canvas.class,new HookCallback(){
             @Override protected void beforeHookedMethod(Param p) {
                 if(!background((Drawable)p.thisObject))return;
                 int strength=track((Drawable)p.thisObject);if(strength==100)return;
@@ -136,7 +136,7 @@ final class CloudTemplateHook {
                 }
             }
         }));
-        bind("page-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"page.view.a",loader),"draw"));
+        bind("page-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(modern?CloudHook.R8+"uz0":BASE+"page.view.a",loader),"draw"));
         bind("media-geometry-deopt",() -> Api102Runtime.deoptimizeCallers(Reflect.findClass(BASE+"component.view.CustomLottieView",loader),"dispatchDraw"));
     }
     private static void trackPage(Object page) {
@@ -166,24 +166,25 @@ final class CloudTemplateHook {
         return c.enabled&&c.cloud&&selected.cornerEnabled&&(notification!=null||CloudHook.inCard(view)||CloudLockHook.flowCapsule(view))?
             selected.corner*view.getResources().getDisplayMetrics().density:null;
     }
-    private static HookCallback mediaGeometry(boolean outline) {
+    private static HookCallback mediaGeometry(boolean outline,boolean modern) {
+        String radiusField=modern?"u":"t",weightField=modern?"v":"u",typeField=modern?"w":"v";
         return new HookCallback() {
             @Override protected void beforeHookedMethod(Param p) {
                 Object candidate=outline?p.args[0]:p.thisObject;
                 if(!(candidate instanceof View)||!candidate.getClass().getName().equals(BASE+"component.media.view.MediaBackGroundView"))return;
                 Float radius=radius((View)candidate);if(radius==null)return;
-                Object saved=Reflect.getObjectField(candidate,"t");
+                Object saved=Reflect.getObjectField(candidate,radiusField);
                 p.setObjectExtra("media",candidate);p.setObjectExtra("radius",saved);
-                p.setObjectExtra("weight",Reflect.getObjectField(candidate,"u"));
-                p.setObjectExtra("type",Reflect.getObjectField(candidate,"v"));
-                Reflect.setObjectField(candidate,"t",radius);
-                Reflect.setObjectField(candidate,"u",CloudCornerGeometry.WEIGHT);Reflect.setIntField(candidate,"v",2);
+                p.setObjectExtra("weight",Reflect.getObjectField(candidate,weightField));
+                p.setObjectExtra("type",Reflect.getObjectField(candidate,typeField));
+                Reflect.setObjectField(candidate,radiusField,radius);
+                Reflect.setObjectField(candidate,weightField,CloudCornerGeometry.WEIGHT);Reflect.setIntField(candidate,typeField,2);
             }
             @Override protected void afterHookedMethod(Param p) {
                 Object media=p.getObjectExtra("media"),saved=p.getObjectExtra("radius");
                 if(media!=null&&saved!=null) {
-                    Reflect.setObjectField(media,"t",saved);Reflect.setObjectField(media,"u",p.getObjectExtra("weight"));
-                    Reflect.setObjectField(media,"v",p.getObjectExtra("type"));
+                    Reflect.setObjectField(media,radiusField,saved);Reflect.setObjectField(media,weightField,p.getObjectExtra("weight"));
+                    Reflect.setObjectField(media,typeField,p.getObjectExtra("type"));
                 }
             }
         };
