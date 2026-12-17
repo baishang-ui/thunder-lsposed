@@ -10,8 +10,8 @@ android {
   applicationId = "io.github.baishangui.thunder"
   minSdk = 37
   targetSdk = 37
-  versionCode = 18
-  versionName = "3.1.1"
+  versionCode = 19
+  versionName = "3.1.2"
  }
  buildFeatures { compose = true; buildConfig = true }
  compileOptions {
