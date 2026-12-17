@@ -1,8 +1,11 @@
 package io.github.baishangui.thunder;
 
 import android.os.Bundle;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
+import com.oplus.systemui.statusbar.notification.view.GroupOverlayContainerView;
 import com.oplusos.systemui.common.blurability.*;
+import com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,6 +34,12 @@ public final class NotificationExpansionCheck {
         public int applied;
         public void applyBlurConfig(){applied++;}
     }
+    static final class BlurTypeBlendWallpaper {}
+    static final class GroupController {
+        public void flushBackground(View view,Row row,String reason) {
+            ((AutoBlurDrawable)view.getBackground()).defaultDrawable=new GradientDrawable();
+        }
+    }
     static BlurConfig config() {
         BlurConfig c=new BlurConfig();c.platformMixConfig=QsTintCheck.multi(0x88998877);return c;
     }
@@ -43,6 +52,85 @@ public final class NotificationExpansionCheck {
     static void after(String key,HookCallback.Param p)throws Throwable {
         HookCallback callback=Api102Runtime.callbacks.get(key);
         if(callback!=null)callback.after(p);
+    }
+    static void checkGroupOverlay(Bundle settings,Row row,NotificationStyleCheck.Manager manager)throws Throwable {
+        String request=NotificationStyleCheck.M+"requireBlurProxyForView";
+        String apply=B+"ViewBlurProxy#applyConfigToPlatformBlur";
+        String draw=GroupOverlayContainerView.class.getName()+"#onDraw";
+        View children=new View();children.parent=row;
+        GroupOverlayContainerView overlay=new GroupOverlayContainerView();overlay.parent=children;
+        View menu=new View();menu.parent=children;
+        BlurConfig menuConfig=config();Object menuMix=menuConfig.platformMixConfig;
+        ViewBlurProxy menuProxy=new ViewBlurProxy(menuConfig);
+        CloudCheck.after(request,manager,menuProxy,menu,NotificationStyleCheck.CardType.MENU,1f,null);
+        HookCallback.Param frame=before(apply,menuProxy);
+        check(menuProxy.applied==0&&menuConfig.platformMixConfig==menuMix&&menuConfig.blurRadius==0,
+            "ordinary MENU inside a notification remains native");
+        after(apply,frame);
+        BlurConfig group=config();Object nativeMix=group.platformMixConfig;
+        ViewBlurProxy proxy=new ViewBlurProxy(group);
+        float radius=13*overlay.getResources().getDisplayMetrics().density;
+        for(float alpha:new float[]{1f,.5f,0f,.5f,1f}) {
+            overlay.setAlpha(alpha);
+            CloudCheck.after(request,manager,proxy,overlay,NotificationStyleCheck.CardType.MENU,1f,null);
+            frame=before(apply,proxy);
+            var mix=(BlurMixConfig.BlurMixMultiWithShader)group.platformMixConfig;
+            check(group.blurRadius==73&&mix.foregroundShaderParam.topLayerColor==0x416688aa&&overlay.getAlpha()==alpha,
+                "group MENU matches notification material without changing transition alpha="+alpha);
+            check(group.leftTopCornerRadius==radius&&group.leftBottomCornerRadius==radius*.5f&&
+                overlay.topCornerRadius==radius&&overlay.bottomCornerRadius==radius*.5f,
+                "group outline and material follow the summary row fractions");
+            after(apply,frame);
+        }
+        check(proxy.applied==1&&group.platformMixConfig==nativeMix&&group.blurRadius==0,
+            "repeated group requests initialize once and restore the native config");
+        ViewBlurProxy wallpaper=new ViewBlurProxy(group) {
+            @Override public Object getBlurType(){return new BlurTypeBlendWallpaper();}
+        };
+        String blend=B+"ViewBlurProxy#applyConfigToBlendWallpaper";
+        frame=before(blend,wallpaper);
+        Object wallpaperMix=CloudCheck.after(B+"BlurConfig#getPlatformMixConfig",group,group.platformMixConfig);
+        check(wallpaperMix instanceof BlurMixConfig.BlurMixSingle single&&single.mixColor.top==0x416688aa&&
+            single.mixColor.bottom==0&&single.getPlaceHolderColor()==0x416688aa,
+            "group wallpaper backend gets a compositor mix instead of an unsupported shader");
+        after(blend,frame);
+        check(group.platformMixConfig==nativeMix,"wallpaper draw restores the group platform mix");
+        frame=before(apply,proxy);
+        check(group.platformMixConfig instanceof BlurMixConfig.BlurMixMultiWithShader restored&&
+            restored.foregroundShaderParam.topLayerColor==0x416688aa,
+            "returning to platform blur discards the cached wallpaper mix");
+        after(apply,frame);
+        GroupController controller=new GroupController();
+        AutoBlurDrawable background=new AutoBlurDrawable(proxy);overlay.setBackground(background);
+        controller.flushBackground(overlay,row,"attach");
+        String flush="com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl#flushBackground";
+        after(flush,CloudCheck.param(controller,null,overlay,row,"attach"));
+        check(((GradientDrawable)background.defaultDrawable).getColor().getDefaultColor()==0x416688aa,
+            "group fallback matches the notification tint after attachment");
+        Object mask=overlay.overlayMaskDrawer;
+        frame=before(draw,overlay,new android.graphics.Canvas());
+        check(overlay.overlayMaskDrawer==null&&overlay.stackMaskDrawer!=null&&overlay.aodMaskDrawer!=null,
+            "custom tint skips only the extra low-Gaussian group color pass");
+        frame.failure=new IllegalStateException();after(draw,frame);
+        check(overlay.overlayMaskDrawer==mask,"group mask callback restores after a failed draw");
+        settings.putInt("notification_card_color",0);CloudCheck.config(settings);NotificationCardHook.refresh();
+        check(((GradientDrawable)background.defaultDrawable).getColor().getDefaultColor()==0,
+            "cached fallback follows a live change to transparent tint");
+        settings.putBoolean("notification_card_tint",false);CloudCheck.config(settings);NotificationCardHook.refresh();
+        frame=before(draw,overlay,new android.graphics.Canvas());
+        check(overlay.overlayMaskDrawer==mask&&((GradientDrawable)background.defaultDrawable).getColor().getDefaultColor()==0xff123456,
+            "blur without custom tint keeps the system mask and fallback");
+        after(draw,frame);
+        settings.putBoolean("notification_card_tint",true);CloudCheck.config(settings);NotificationCardHook.refresh();
+        settings.putBoolean("enabled",false);CloudCheck.config(settings);NotificationCardHook.refresh();
+        check(((GradientDrawable)background.defaultDrawable).getColor().getDefaultColor()==0xff123456,
+            "module off rebuilds the original group fallback");
+        frame=before(draw,overlay,new android.graphics.Canvas());
+        check(overlay.overlayMaskDrawer==mask&&overlay.topCornerRadius==47f&&overlay.bottomCornerRadius==47f,
+            "module off restores group mask and outline");
+        after(draw,frame);
+        settings.putInt("notification_card_color",0x416688aa);settings.putBoolean("enabled",true);
+        CloudCheck.config(settings);NotificationCardHook.refresh();
     }
     public static void main(String[] args)throws Throwable {
         ShadeHook.install("com.android.systemui","com.android.systemui",NotificationExpansionCheck.class.getClassLoader());
@@ -79,6 +167,7 @@ public final class NotificationExpansionCheck {
             }
         }
         b.putInt("notification_card_corner",13);CloudCheck.config(b);row.top=1;row.bottom=.5f;
+        checkGroupOverlay(b,row,manager);
         Row otherRow=new Row();otherRow.top=.25f;otherRow.bottom=0f;
         View otherBackground=otherRow.mBackgroundNormal;otherBackground.parent=otherRow;
         BlurConfig other=config();ViewBlurProxy otherProxy=new ViewBlurProxy(other);

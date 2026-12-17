@@ -1,10 +1,16 @@
 <resources>
-    <string name="workbench_management">应用与模块</string>
+    <string name="workbench_tab_home">主页</string>
+    <string name="workbench_tab_adjust">调节</string>
+    <string name="workbench_tab_settings">设置</string>
+    <string name="workbench_module">模块</string>
+    <string name="workbench_home_tagline">为 ColorOS 17 定制系统界面</string>
+    <string name="workbench_home_intro">thunder 是一个 LSPosed 模块，可调整系统界面的材质、布局和动效，未调整的项目保留系统默认效果。</string>
+    <string name="workbench_home_meta">v%1$s · LSPosed API 102</string>
     <string name="workbench_permissions">模块与权限</string>
     <string name="workbench_restart">重启系统界面</string>
     <string name="workbench_enable">启用 thunder</string>
     <string name="workbench_paused">所有效果已暂停，设置已保留</string>
-    <string name="workbench_paused_editable">效果已暂停，修改仍会保存。可在首页重新启用。</string>
+    <string name="workbench_paused_editable">效果已暂停，修改仍会保存。可在「调节」重新启用。</string>
     <string name="workbench_gesture_hidden">手势条已隐藏，取消隐藏后可查看外观设置。</string>
     <string name="workbench_panel">下拉面板</string>
     <string name="workbench_background">背景与饱和度</string>
@@ -60,7 +66,7 @@
     <string name="workbench_brightness">亮度</string>
     <string name="workbench_done">确定</string>
     <string name="workbench_search_target">已定位：%1$s</string>
-    <string name="workbench_features">功能与管理</string>
+    <string name="workbench_features">功能</string>
     <string name="workbench_parameters">参数</string>
     <string name="workbench_on">已开启</string>
     <string name="workbench_off">已关闭</string>

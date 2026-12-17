@@ -1,6 +1,7 @@
 package io.github.baishangui.thunder;
 
 import android.content.res.Resources;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -11,20 +12,62 @@ import java.util.WeakHashMap;
 /** Notification list and heads-up share views; always select the current role before drawing. */
 final class NotificationCardHook {
     private static final String ROW="com.android.systemui.statusbar.notification.row.";
+    private static final String GROUP_OVERLAY="com.oplus.systemui.statusbar.notification.view.GroupOverlayContainerView";
     private static final Map<View,Boolean> views=Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object,Boolean> stacks=Collections.synchronizedMap(new WeakHashMap<>());
     private static Class<?> rowClass;
+    static boolean isGroupOverlay(Object view) {
+        return view!=null&&GROUP_OVERLAY.equals(view.getClass().getName());
+    }
     static void trackBlur(View view,Object blur) {
         Reflect.setAdditionalInstanceField(blur,"thunder.notification-view",new WeakReference<>(view));
         if(!Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(blur,"thunder.notification-stack")))
             Reflect.setAdditionalInstanceField(view,"thunder.notification-config",new WeakReference<>(blur));
     }
-    private static Float rowRoundness(Object blur,boolean top) {
+    private static View blurView(Object blur) {
         Object owner=Reflect.getAdditionalInstanceField(blur,"thunder.notification-view");
         Object view=owner instanceof WeakReference<?>?((WeakReference<?>)owner).get():null;
-        View row=view instanceof View?rowForView((View)view):null;
+        return view instanceof View?(View)view:null;
+    }
+    private static Float rowRoundness(View row,boolean top) {
         if(row==null)return null;
         return Math.max(0f,Math.min(1f,((Number)Reflect.callMethod(row,top?"getTopRoundness":"getBottomRoundness")).floatValue()));
+    }
+    private static void groupOutline(View view,Float top,Float bottom) {
+        String key="thunder.group-native-corners";
+        float[] nativeCorners=(float[])Reflect.getAdditionalInstanceField(view,key);
+        if(top==null&&nativeCorners==null)return;
+        float currentTop=(Float)Reflect.callMethod(view,"getTopCornerRadius");
+        float currentBottom=(Float)Reflect.callMethod(view,"getBottomCornerRadius");
+        if(top==null) {
+            top=nativeCorners[0];bottom=nativeCorners[1];
+            Reflect.removeAdditionalInstanceField(view,key);
+        } else if(nativeCorners==null) {
+            Reflect.setAdditionalInstanceField(view,key,new float[]{currentTop,currentBottom});
+        }
+        if(top==currentTop&&bottom==currentBottom)return;
+        Reflect.callMethod(view,"setTopCornerRadius",top);
+        Reflect.callMethod(view,"setBottomCornerRadius",bottom);
+        view.invalidateOutline();
+    }
+    private static void groupFill(View overlay) {
+        HookConfig.Area material=area(overlay);
+        if(material!=null&&material.tint) {
+            Object background=overlay.getBackground();
+            if(background==null||!background.getClass().getName().equals("com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable"))return;
+            Object fallback=Reflect.callMethod(background,"getDefaultDrawable");
+            if(fallback instanceof GradientDrawable fill) {
+                fill.setTintList(null);
+                fill.setColor(material.color);
+                Reflect.setAdditionalInstanceField(overlay,"thunder.group-fill",true);
+            }
+        } else if(Reflect.getAdditionalInstanceField(overlay,"thunder.group-fill")!=null) {
+            Reflect.removeAdditionalInstanceField(overlay,"thunder.group-fill");
+            Object ref=Reflect.getAdditionalInstanceField(overlay,"thunder.group-controller");
+            Object controller=ref instanceof WeakReference<?>?((WeakReference<?>)ref).get():null;
+            View row=rowForView(overlay);
+            if(controller!=null&&row!=null)Reflect.callMethod(controller,"flushBackground",overlay,row,"notification tint reset");
+        }
     }
     private static View rowForView(View view) {
         for(int depth=0;view!=null&&depth<32;depth++) {
@@ -68,17 +111,15 @@ final class NotificationCardHook {
     }
     static HookConfig.Area stackArea(Object blur) {
         if(!Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(blur,"thunder.notification-stack")))return null;
-        Object owner=Reflect.getAdditionalInstanceField(blur,"thunder.notification-view");
-        Object view=owner instanceof WeakReference<?>?((WeakReference<?>)owner).get():null;
-        return view instanceof View?area((View)view):null;
+        View view=blurView(blur);
+        return view==null?null:area(view);
     }
     private static boolean cloudGeometry(Object blur) {
         HookConfig c=ShadeHook.snapshot();
         if(CloudLockHook.area(blur,c)!=null)return true;
         if(!Boolean.TRUE.equals(Reflect.getAdditionalInstanceField(blur,"thunder.notification-stack")))return false;
-        Object ref=Reflect.getAdditionalInstanceField(blur,"thunder.notification-view");
-        Object view=ref instanceof WeakReference<?>?((WeakReference<?>)ref).get():null;
-        return view instanceof View&&CloudLockHook.areaForView((View)view,c)!=null;
+        View view=blurView(blur);
+        return view!=null&&CloudLockHook.areaForView(view,c)!=null;
     }
     static void overrideCorners(ShadeHook.NativeConfigScope scope,Object blur,HookConfig.Area area) {
         Float volumeRadius=VolumeHook.cornerRadius(blur,area);
@@ -96,7 +137,8 @@ final class NotificationCardHook {
         float nativeRadius=((Number)Reflect.getObjectField(blur,"cornerRadius")).floatValue();
         // updateRadius feeds the already-customized row radius into the native edge fields.
         // Read the animation fraction at its source instead of scaling those pixels again.
-        Float top=rowRoundness(blur,true),bottom=rowRoundness(blur,false);
+        View view=blurView(blur),row=rowForView(view);
+        Float top=rowRoundness(row,true),bottom=rowRoundness(row,false);
         for(String field:new String[]{"leftTopCornerRadius","rightTopCornerRadius","leftBottomCornerRadius","rightBottomCornerRadius"}) {
             float edge=((Number)Reflect.getObjectField(blur,field)).floatValue();
             Float rowFraction=field.contains("Top")?top:bottom;
@@ -104,6 +146,8 @@ final class NotificationCardHook {
             scope.set(field,radius*roundness);
         }
         scope.set("cornerRadius",radius);
+        if(isGroupOverlay(view))groupOutline(view,(Float)Reflect.getObjectField(blur,"leftTopCornerRadius"),
+            (Float)Reflect.getObjectField(blur,"leftBottomCornerRadius"));
         float weight=cloud?CloudCornerGeometry.WEIGHT:smoothPanel?3f:qs?QsCornerHook.SMOOTH_WEIGHT:0f;
         // Native volume geometry owns its deforming smooth shape and press outline.
         if(volumeRadius==null)scope.set("pathProvider",shape);
@@ -121,6 +165,32 @@ final class NotificationCardHook {
     }
     static void install(ClassLoader loader) {
         bind("row-class",() -> rowClass=Reflect.findClass(ROW+"ExpandableNotificationRow",loader));
+        bind("group-fill",() -> Api102Runtime.findAndHookMethod(
+            "com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl",loader,"flushBackground",
+            View.class,ROW+"ExpandableNotificationRow",String.class,new HookCallback() {
+                @Override protected void afterHookedMethod(Param p) {
+                    if(p.hasThrowable()||!isGroupOverlay(p.args[0]))return;
+                    View overlay=(View)p.args[0];
+                    Reflect.setAdditionalInstanceField(overlay,"thunder.group-controller",new WeakReference<>(p.thisObject));
+                    Reflect.removeAdditionalInstanceField(overlay,"thunder.group-fill");
+                    groupFill(overlay);
+                }
+            }));
+        bind("group-mask",() -> Api102Runtime.findAndHookMethod(GROUP_OVERLAY,loader,"onDraw",android.graphics.Canvas.class,new HookCallback() {
+            @Override protected void beforeHookedMethod(Param p) {
+                View overlay=(View)p.thisObject;
+                HookConfig.Area material=area(overlay);
+                if(material==null||!material.tint||Reflect.getAdditionalInstanceField(overlay,"thunder.notification-config")==null)return;
+                Object mask=Reflect.getObjectField(overlay,"overlayMaskDrawer");
+                if(mask==null)return;
+                p.setObjectExtra("group-mask",mask);
+                Reflect.setObjectField(overlay,"overlayMaskDrawer",null);
+            }
+            @Override protected void afterHookedMethod(Param p) {
+                Object mask=p.getObjectExtra("group-mask");
+                if(mask!=null)Reflect.setObjectField(p.thisObject,"overlayMaskDrawer",mask);
+            }
+        }));
         // setRadius also updates the focus overlay, direct BaseDrawable stroke and
         // shadow edge. Those writes bypass ViewBlurProxy.applyBlurConfig, and the
         // upstream row getters may have been inlined by ART. Select the effective
@@ -137,8 +207,7 @@ final class NotificationCardHook {
                     if(area==null||!area.cornerEnabled)return;
                     float radius=area.corner*background.getResources().getDisplayMetrics().density;
                     for(int i=0;i<2;i++) {
-                        float roundness=((Number)Reflect.callMethod(row,i==0?"getTopRoundness":"getBottomRoundness")).floatValue();
-                        p.args[i]=radius*Math.max(0f,Math.min(1f,roundness));
+                        p.args[i]=radius*rowRoundness(row,i==0);
                     }
                     if(CloudLockHook.areaForView(background,ShadeHook.snapshot())!=null) {
                         Object ref=Reflect.getAdditionalInstanceField(background,"thunder.notification-config");
@@ -207,9 +276,7 @@ final class NotificationCardHook {
                     View background=(View)Reflect.getObjectField(p.thisObject,"mBackgroundNormal");
                     HookConfig.Area a=background==null?null:area(background);
                     if(a==null||!a.cornerEnabled)return;
-                    String fraction=method.startsWith("getTop")?"getTopRoundness":"getBottomRoundness";
-                    float roundness=((Number)Reflect.callMethod(p.thisObject,fraction)).floatValue();
-                    p.setResult(a.corner*background.getResources().getDisplayMetrics().density*Math.max(0f,Math.min(1f,roundness)));
+                    p.setResult(a.corner*background.getResources().getDisplayMetrics().density*rowRoundness((View)p.thisObject,method.startsWith("getTop")));
                 }
             }));
         bind("flat-tint",() -> Api102Runtime.findAndHookMethod(ROW+"NotificationBackgroundView",loader,"setTint",int.class,new HookCallback() {
@@ -241,6 +308,11 @@ final class NotificationCardHook {
             if(Boolean.TRUE.equals(views.get(view)))Reflect.callMethod(view,"applyRoundnessAndInvalidate");
             view.invalidate();view.invalidateOutline();
         } catch(Throwable error){ShadeHook.frameworkFailure("notification-refresh",error);}
+        for(View view:current)if(isGroupOverlay(view))try {
+            HookConfig.Area material=area(view);
+            if(material==null||!material.cornerEnabled)groupOutline(view,null,null);
+            groupFill(view);
+        } catch(Throwable error){ShadeHook.frameworkFailure("notification-group-refresh",error);}
         ArrayList<Object> helpers;synchronized(stacks){helpers=new ArrayList<>(stacks.keySet());}
         for(Object helper:helpers)try { Reflect.callMethod(helper,"applyBlurConfig"); }
         catch(Throwable error){ShadeHook.frameworkFailure("notification-stack-refresh",error);}

@@ -221,13 +221,7 @@ final class CloudHook {
                     View overlay=modern?(View)p.args[2]:null;
                     shared.put(view,new SharedBackground(p.thisObject,manager,overlay));
                     HookConfig c=ShadeHook.snapshot();if(!c.enabled||!c.cloud)return;
-                    HookConfig.Area area=cardArea(view,c);
-                    applyCard(view,manager,area);
-                    if(overlay!=null){
-                        trackGradients(overlay.getBackground(),view);
-                        if(area.cornerEnabled)round(overlay.getBackground(),area.corner*view.getResources().getDisplayMetrics().density);
-                        overlay.invalidate();
-                    }
+                    applyCardLayers(view,manager,overlay,cardArea(view,c));
                     ShadeHook.resourceHit("cloud-shared-background");
                 }
             };
@@ -335,11 +329,30 @@ final class CloudHook {
         Reflect.setAdditionalInstanceField(background,HIDDEN_CARD,new java.lang.ref.WeakReference<>(owner));
         return background;
     }
-    static void restoreCardMaterial(View card,View background,Object owner){
+    static void restoreCardMaterial(View card,View background,Object owner,boolean expanded){
         if(!(Reflect.getAdditionalInstanceField(background,HIDDEN_CARD) instanceof java.lang.ref.WeakReference<?> ref)||ref.get()!=owner)return;
         Reflect.removeAdditionalInstanceField(background,HIDDEN_CARD);
-        if(background.isAttachedToWindow()&&background.getBackground()!=null)
+        if(!background.isAttachedToWindow()||background.getBackground()==null)return;
+        try{
+            if(expanded){
+                if(background.getMeasuredWidth()>0&&background.getMeasuredHeight()>0)Reflect.callMethod(background,"b");
+                SharedBackground layers=shared.get(background);
+                HookConfig config=ShadeHook.snapshot();
+                if(layers!=null&&config.enabled&&config.cloud)
+                    applyCardLayers(background,layers.manager.get(),(View)layers.overlay.get(),cardArea(background,config));
+            }
+        }finally{
             Reflect.callMethod(background,"setBlurRadiusFollowAlpha",card.getAlpha());
+            background.invalidateOutline();background.invalidate();
+            card.invalidateOutline();card.invalidate();
+        }
+    }
+    private static void applyCardLayers(View view,Object manager,View overlay,HookConfig.Area area){
+        applyCard(view,manager,area);
+        if(overlay==null)return;
+        trackGradients(overlay.getBackground(),view);
+        if(area.cornerEnabled)round(overlay.getBackground(),area.corner*view.getResources().getDisplayMetrics().density);
+        overlay.invalidate();
     }
     private static Object nativeCorners(Object corners) {
         Object original=Reflect.getAdditionalInstanceField(corners,"thunder.native-corners");

@@ -3,6 +3,7 @@ package io.github.baishangui.thunder
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,6 +37,18 @@ import java.util.Date
 import java.util.Locale
 
 private data object SettingsHome : NavKey
+
+private enum class MainTab(val label: Int) {
+    Home(R.string.workbench_tab_home),
+    Adjust(R.string.workbench_tab_adjust),
+    Settings(R.string.workbench_tab_settings);
+
+    val icon get() = when (this) {
+        Home -> COUIIcons.Home
+        Adjust -> COUIIcons.Tune
+        Settings -> COUIIcons.Settings
+    }
+}
 
 private val SettingsBackStackSaver = Saver<NavBackStack, String>(
     save = { stack -> (stack.lastOrNull() as? SettingsDestination)?.let { "${it.page.name}|${it.parameterId.orEmpty()}" }.orEmpty() },
@@ -80,7 +93,7 @@ class MainActivity : ComponentActivity() {
             }
             val draft = editor.draft
             val appearance = remember { AppAppearance(appearancePreferences) }
-            var management by rememberSaveable { mutableStateOf(false) }
+            var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
             val backStack = rememberSaveable(saver = SettingsBackStackSaver) { navBackStackOf(SettingsHome) }
             fun openDestination(destination: SettingsDestination) {
                 if (backStack.lastOrNull() == SettingsHome) backStack.add(destination)
@@ -150,40 +163,57 @@ class MainActivity : ComponentActivity() {
                 } }
             }
             AppTheme(draft, dark, appearance) {
+                val adjustScroll = rememberScrollState()
+                val settingsScroll = rememberScrollState()
                 val screen: @Composable (SettingsDestination?) -> Unit = { destination ->
                     val currentDetail = destination?.page
-                    val home = currentDetail == null
+                    val root = currentDetail == null
+                    val intro = root && selectedTab == MainTab.Home
+                    val adjust = root && selectedTab == MainTab.Adjust
                     val active = backStack.lastOrNull() == (destination ?: SettingsHome)
-                    val searchState = rememberTopAppBarSearchState(active = home && searching)
-                    val pageScroll = rememberScrollState()
+                    val searchState = rememberTopAppBarSearchState(active = adjust && searching)
+                    val pageScroll = when {
+                        adjust -> adjustScroll
+                        root -> settingsScroll
+                        else -> rememberScrollState()
+                    }
+                    BackHandler(enabled = active && root && !intro && !searching) { selectedTab = MainTab.Home }
                     fun restart() {
                         if (!restartState.running) ScopeRestart.restart(this@MainActivity, draft)
                         restartFeedback = true
                     }
-                    CompositionLocalProvider(LocalControlScope provides (currentDetail?.name ?: "home")) {
-                        SettingsScaffold(title = currentDetail?.title ?: stringResource(R.string.app_name), home = home, snackbar = snackbar,
-                            back = if (home) null else ::closeDetail,
-                            searchState = searchState.takeIf { home },
+                    CompositionLocalProvider(LocalControlScope provides (currentDetail?.name ?: selectedTab.name)) {
+                        SettingsScaffold(title = if (intro) null else currentDetail?.title ?: stringResource(selectedTab.label),
+                            snackbar = snackbar, back = if (root) null else ::closeDetail,
+                            searchState = searchState.takeIf { adjust },
                             toolbarContent = {
-                                if (home) TopAppBarSearchBar(query, { query = it }, searching, { expanded ->
+                                if (adjust) TopAppBarSearchBar(query, { query = it }, searching, { expanded ->
                                     if (expanded) searching = true else stopSearch()
                                 }, cancelText = stringResource(R.string.coui_cancel), label = stringResource(R.string.coui_search_settings),
                                     onSearch = { focus.clearFocus() })
-                            }, actions = {
-                                if (home && !searching) IconButton(onClick = { management = true }) {
-                                    Icon(COUIIcons.Settings, stringResource(R.string.workbench_management))
+                            }, bottomBar = {
+                                if (root && !searching) FloatingNavigationBar {
+                                    MainTab.entries.forEach { tab ->
+                                        key(tab) {
+                                            FloatingNavigationBarItem(selected = selectedTab == tab,
+                                                onClick = { selectedTab = tab }, icon = tab.icon, label = stringResource(tab.label))
+                                        }
+                                    }
                                 }
-                            }) { padding ->
-                            if (searchState.isContentVisible || !home) Box(
-                                Modifier.fillMaxSize().then(if (home) Modifier.topAppBarSearchContent(searchState) else Modifier),
+                            }, backgroundContent = { if (intro) ModuleHomeBackground() }) { padding ->
+                            if (intro) ModuleHome(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding))
+                            else if (!adjust || searchState.isContentVisible) Box(
+                                Modifier.fillMaxSize().then(if (adjust) Modifier.topAppBarSearchContent(searchState) else Modifier),
                                 contentAlignment = Alignment.TopCenter) {
                                 val insets = Modifier.padding(padding).consumeWindowInsets(padding)
                                 Column(Modifier.widthIn(max = 640.dp).fillMaxSize()
-                                    .then(if (home) Modifier else insets).verticalScroll(pageScroll)
-                                    .then(if (home) insets else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .then(if (root) Modifier else insets).verticalScroll(pageScroll)
+                                    .then(if (root) insets else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                     when (currentDetail) {
-                                        null -> FunctionWorkbench(draft, { editor.draft = it }, ::openDestination)
+                                        null -> if (adjust) FunctionWorkbench(draft, { editor.draft = it }, ::openDestination)
+                                            else AppSettingsMenu(!busy && !restartState.running,
+                                                { openDestination(SettingsDestination(it)) }, ::restart)
                                         SettingsPage.Appearance -> AppearanceSettings(draft, appearance) { editor.draft = it }
                                         SettingsPage.Configuration -> {
                                             SettingsMenuGroup("备份与迁移") {
@@ -248,10 +278,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            if (home) ManagementSheet(management, { management = false }, !busy && !restartState.running,
-                                { management = false; openDestination(SettingsDestination(it)) },
-                                { management = false; restart() })
-                            if (home && searchState.isResultsVisible) {
+                            if (adjust && searchState.isResultsVisible) {
                                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
                                     .topAppBarSearchResults(searchState),
                                     contentAlignment = Alignment.TopCenter) {

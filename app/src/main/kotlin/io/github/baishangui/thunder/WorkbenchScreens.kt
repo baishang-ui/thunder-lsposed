@@ -1,6 +1,7 @@
 package io.github.baishangui.thunder
 
 import android.os.Bundle
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -123,11 +124,12 @@ private fun WorkbenchGroup(section: WorkbenchSection, expanded: Boolean, setting
     }
     Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester)) {
         ExpandableGroupHeader(title = stringResource(section.label), expanded = expanded,
+            modifier = Modifier.animateContentSize(),
             arrowColor = COUITheme.colorScheme.labelSecondary,
-            summary = if (expanded) null else section.summary(active, values),
+            summary = section.summary(active, values),
             onExpandedChange = { reveal = it; toggle(it) })
         ExpandableGroupContent(expanded, Modifier.onSizeChanged { visibleHeight = it.height }) {
-            Column(Modifier.fillMaxWidth().onSizeChanged { fullHeight = it.height }) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { fullHeight = it.height }.animateContentSize()) {
                 CardListGroup {
                     controls.forEach { parameter ->
                         item(parameter.id) { WorkbenchControl(parameter, settings, values, change, target, dismiss) }
@@ -210,7 +212,7 @@ internal fun WorkbenchSearchResults(query: String, settings: Settings, open: (Se
     val terms = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
     val values = remember(settings) { WorkbenchCatalog.displayValues(settings) }
     val modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp)
-    val pageResults = SettingsPage.entries.filter { matches(terms, it.title, it.description) }
+    val pageResults = SettingsPage.entries.filter { it.stylePage != null && matches(terms, it.title, it.description) }
     val parameterResults = if (terms.isEmpty()) emptyList() else WorkbenchCatalog.parameters.mapNotNull { parameter ->
         val section = parameter.section
         val path = "${section.page.title} / ${stringResource(section.label.takeIf { it != 0 } ?: section.category)}"

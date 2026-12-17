@@ -24,13 +24,13 @@ internal fun settingsPanelBlur(style: (Boolean) -> MaterialBlurStyle): Modifier?
 
 @Composable
 internal fun SettingsScaffold(
-    title: String,
-    home: Boolean,
+    title: String?,
     snackbar: SnackbarHostState,
     back: (() -> Unit)?,
     searchState: TopAppBarSearchState?,
     toolbarContent: @Composable () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
+    bottomBar: @Composable () -> Unit,
+    backgroundContent: @Composable BoxScope.() -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val colors = COUITheme.colorScheme
@@ -55,7 +55,7 @@ internal fun SettingsScaffold(
                 }))
         } }
     }
-    val scrollBehavior = COUIScrollBehavior()
+    val scrollBehavior = key(title) { COUIScrollBehavior() }
     val barColor = if (backdrop != null) Color.Transparent else background
     val glow: (@Composable BoxScope.() -> Unit)? = backdrop?.let { source ->
         { TopAppBarGlow(source, scrollBehavior.glowScrollOffsetPx(), colors.isDark, background, enabled = true) }
@@ -64,23 +64,29 @@ internal fun SettingsScaffold(
         if (back != null) IconButton(onClick = back, material = false) { Icon(COUIIcons.Back, "返回") }
     }
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize().then(
+            if (title != null) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
+        ),
         containerColor = background,
         topBar = {
-            CompositionLocalProvider(LocalMaterialBackdrop provides barMaterial) {
-                if (!home) {
-                    SmallTopAppBar(title, color = barColor, glow = glow, navigationIcon = navigationIcon, actions = actions,
-                        scrollBehavior = scrollBehavior, bottomContent = toolbarContent)
+            if (title != null) {
+                if (back != null) {
+                    SmallTopAppBar(title, color = barColor, glow = glow, navigationIcon = navigationIcon,
+                        scrollBehavior = scrollBehavior)
                 } else {
                     TopAppBar(title = title, color = barColor, glow = glow, scrollBehavior = scrollBehavior,
-                        navigationIcon = navigationIcon, actions = actions, searchState = searchState, bottomContent = toolbarContent,
+                        searchState = searchState, bottomContent = toolbarContent,
                         expandedHeight = 116.dp, largeTitleFontSize = 40.sp, titlePadding = 24.dp, largeTitleBottomMargin = 18.dp)
                 }
             }
         },
+        bottomBar = {
+            CompositionLocalProvider(LocalMaterialBackdrop provides barMaterial, content = bottomBar)
+        },
         snackbarHost = { SnackbarHost(state = snackbar) },
     ) { padding ->
         Box(Modifier.fillMaxSize().then(if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop))) {
+            backgroundContent()
             CompositionLocalProvider(LocalSettingsBackdrop provides backdrop, LocalPopupMaterialBlur provides popupMaterial) {
                 content(padding)
             }

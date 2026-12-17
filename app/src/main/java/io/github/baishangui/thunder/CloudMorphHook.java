@@ -784,7 +784,7 @@ final class CloudMorphHook {
         final boolean appArrival;
         View container;
         Spec spec;
-        boolean closed,started,nativeEnded,visualEnded,retargeting,inheritPhase;
+        boolean closed,started,nativeEnded,visualEnded,retargeting,inheritPhase,waitingForSurface,returningToHost;
         int attempts;
         float progress,nativeExcursionWidth,arrivalPhase;
         float renderedProgress=Float.NaN;
@@ -900,12 +900,25 @@ final class CloudMorphHook {
                 long longest=Math.max(duration,original.getTotalDuration());
                 layoutHandler.postDelayed(releaseTimeout,Math.round(Math.min(3000L,longest)*ValueAnimator.getDurationScale())+250L);
             }
-            clock.start();
+            if(request.nativeTargets!=null&&retained==null){
+                waitingForSurface=true;
+                render();
+                if(!closed)primary.shared.afterFirstFrame(this::startMorph);
+            }else clock.start();
             ShadeHook.observed("cloud-morph-geometry",Math.round(primary.start.width)+"x"+Math.round(primary.start.height)+" -> "+
                 Math.round(primary.target.width)+"x"+Math.round(primary.target.height));
             ShadeHook.resourceHit("cloud-continuous-morph");
             ShadeHook.resourceHit("cloud-morph-started");
             return true;
+        }
+        private void startMorph(){
+            if(closed||!waitingForSurface||containerMotions.get(container)!=this)return;
+            waitingForSurface=false;
+            try{
+                if(!enabled()||nativeEnded){finish(true);return;}
+                for(Surface surface:surfaces)surface.shared.suppressNative();
+                clock.start();
+            }catch(Throwable error){ShadeHook.frameworkFailure("cloud-morph-first-frame",error);finish(true);}
         }
         private static boolean laidOut(Target target){return target.view.isAttachedToWindow()&&target.view.getWidth()>0&&target.view.getHeight()>0;}
         private void replace(Motion previous) {
@@ -1074,12 +1087,12 @@ final class CloudMorphHook {
             // The native condition graph can cancel its own clock before our duration.
             // Only a NEW scene may retarget the shared body; native cancel is not a visual endpoint.
             nativeEnded=true;
-            if(!started||visualEnded)finish(!started);
+            if(waitingForSurface||!started||visualEnded)finish(waitingForSurface||!started);
         }
         @Override public void onAnimationEnd(Animator ignored){
             nativeEnded=true;
             ShadeHook.observed("cloud-morph-native-end","progress="+progress+";duration="+duration+"ms");
-            if(!started||visualEnded)finish(false);
+            if(waitingForSurface||!started||visualEnded)finish(waitingForSurface);
         }
         void finish(boolean cancelled){finish(cancelled,false);}
         void finish(boolean cancelled,boolean superseded){finish(cancelled,superseded,false);}
@@ -1090,6 +1103,19 @@ final class CloudMorphHook {
         }
         void finish(boolean cancelled,boolean superseded,boolean releaseWindow) {
             if(closed)return;
+            if(!cancelled&&request.nativeTargets!=null&&started&&visualEnded){
+                if(returningToHost)return;
+                returningToHost=true;
+                try{
+                    surfaces.get(0).shared.returnToHost(spec.opening,()->{
+                        if(!closed&&containerMotions.get(container)==this)release(false,false,false);
+                    });
+                    return;
+                }catch(Throwable error){ShadeHook.frameworkFailure("cloud-morph-return",error);}
+            }
+            release(cancelled,superseded,releaseWindow);
+        }
+        private void release(boolean cancelled,boolean superseded,boolean releaseWindow) {
             ArrayList<int[]> visibility=new ArrayList<>();
             if(request.nativeTargets==null)for(Surface surface:surfaces)visibility.add(new int[]{surface.view==null?View.VISIBLE:surface.view.getVisibility(),surface.owner==null?View.VISIBLE:surface.owner.getVisibility()});
             if(!cancelled&&started){progress=1f;render();}

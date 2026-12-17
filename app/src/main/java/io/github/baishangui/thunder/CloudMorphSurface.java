@@ -28,6 +28,7 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.window.SurfaceSyncGroup;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -79,6 +80,8 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
     private Object material,insetsListener;
     private View capsule,card,owner,capsuleContent,cardContent,capsuleRoot,cardRoot,nativeMini;
     private View hiddenCardBackground;
+    private Runnable firstFrame,commitCallback;
+    private ViewTreeObserver commitObserver;
     private Object cardPress;
     private final CloudCardFeedback.Transform cardTransform=new CloudCardFeedback.Transform();
     private boolean instant,attached,expanded,disposed,materialReady,settled,scaleListenerRegistered,capsuleMotionOwned,capsuleHideOwned,capsuleEntryPresentation;
@@ -387,6 +390,7 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
 
     void bind(View capsule,View card,View owner,boolean instant) {
         if(disposed)throw new IllegalStateException("Unified cloud source was detached");
+        cancelFrameCommit();
         if(cardRoot!=null)cardRoot.removeOnAttachStateChangeListener(cardInputLifetime);
         if(this.card!=card||this.owner!=owner||this.instant!=instant)cancelGesture();
         unwatch();unwatchGeometry();restoreHidden();
@@ -396,7 +400,6 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
         if(card!=null&&!instant)try {
             Object content=Reflect.callMethod(card,"getContentView");
             if(content instanceof View view)cardContent=view;
-            if(transientScene)hiddenCardBackground=CloudHook.hideCardMaterial(card,this);
         }catch(Throwable error){ShadeHook.frameworkFailure("cloud-unified-card-content",error);}
         if(transientScene){
             syncCapsule(capsule);
@@ -436,7 +439,9 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
             styledCapsule=null;body.nodesChanged();
             unwatch();watch(container);watch(card);watch(owner);
         }
-        contentSourcesChanged();watch(capsule);suppressNative();updateStyle();shape.invalidate();
+        contentSourcesChanged();watch(capsule);
+        if(!transientScene)suppressNative();
+        updateStyle();shape.invalidate();
     }
     private void contentSourcesChanged() {
         if(transientScene)return;
@@ -548,6 +553,12 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
         if(!transientScene)suppressNative();
     }
     void beginTransition(boolean cardTransition,boolean opening){
+        if(transientScene){
+            body.setTransitionAlpha(1f);
+            if(attached)suppressNative();
+            else if(opening)hideCard();
+            else if(parent==null)hide(container);
+        }
         inputOwnership.begin(cardTransition,opening);
         if(cardTransition&&!opening)cancelInputTree();
         // Native p() pre-hides the capsule before an entry graph. Once this
@@ -773,7 +784,58 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
         if(view.getImportantForAccessibility()!=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
             view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     }
-    void suppressNative(){if(!disposed){if(parent==null)hide(container);hide(card);if(card!=owner)hide(owner);}}
+    private void hideCard(){
+        if(transientScene&&card!=null&&!instant&&hiddenCardBackground==null)
+            hiddenCardBackground=CloudHook.hideCardMaterial(card,this);
+        hide(card);if(card!=owner)hide(owner);
+    }
+    void suppressNative(){if(!disposed){if(parent==null)hide(container);hideCard();}}
+    void afterFirstFrame(Runnable ready){
+        if(materialReady)afterCommit(body,ready);
+        else firstFrame=ready;
+    }
+    private void afterCommit(View view,Runnable action){
+        cancelFrameCommit();
+        ViewTreeObserver observer=view.getViewTreeObserver();
+        if(!view.isAttachedToWindow()||!observer.isAlive()){action.run();return;}
+        commitObserver=observer;
+        commitCallback=new Runnable(){
+            @Override public void run(){
+                if(disposed||commitCallback!=this)return;
+                commitObserver=null;commitCallback=null;
+                action.run();
+            }
+        };
+        if(view.isHardwareAccelerated())observer.registerFrameCommitCallback(commitCallback);
+        else view.postOnAnimation(commitCallback);
+        view.invalidate();
+    }
+    private void cancelFrameCommit(){
+        firstFrame=null;
+        if(commitObserver!=null&&commitObserver.isAlive())commitObserver.unregisterFrameCommitCallback(commitCallback);
+        commitObserver=null;commitCallback=null;
+    }
+    void returnToHost(boolean opening,Runnable released){
+        View destination=opening?owner:container;
+        if(disposed||destination==null||!destination.isAttachedToWindow()||!destination.isShown()){released.run();return;}
+        var nativeRoot=destination.getRootSurfaceControl();
+        var morphRoot=body.getRootSurfaceControl();
+        SurfaceSyncGroup sync=null;
+        try{
+            if(nativeRoot!=null&&morphRoot!=null&&nativeRoot!=morphRoot&&destination.isHardwareAccelerated()&&body.isHardwareAccelerated()){
+                sync=new SurfaceSyncGroup("Thunder cloud handoff");
+                if(sync.add(nativeRoot,null)&&sync.add(morphRoot,null)){
+                    body.setTransitionAlpha(0f);
+                    if(nativeMaterial!=null)nativeMaterial.opacity(0);
+                    for(CloudMorphSurface layer:layers.values())if(layer.nativeMaterial!=null)layer.nativeMaterial.opacity(0);
+                    body.invalidate();
+                }
+            }
+            restoreHidden(opening);
+            for(CloudMorphSurface layer:layers.values())layer.restoreHidden(opening);
+            afterCommit(destination,released);
+        }finally{if(sync!=null)sync.markSyncReady();}
+    }
     private static Object nativeCardContent(View view) {
         Object content=Reflect.callMethod(view,"getContentView");return content instanceof View?content:view;
     }
@@ -868,12 +930,8 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
         }
         updateInputRegion();
     }
-    private void restoreHidden() {
-        if(hiddenCardBackground!=null){
-            try{CloudHook.restoreCardMaterial(card,hiddenCardBackground,this);}
-            catch(Throwable error){ShadeHook.frameworkFailure("cloud-card-material-restore",error);}
-            hiddenCardBackground=null;
-        }
+    private void restoreHidden(){restoreHidden(false);}
+    private void restoreHidden(boolean expandedHandoff) {
         for(var entry:hidden.entrySet()) {
             View view=entry.getKey();Hidden state=entry.getValue();
             if(transientScene){
@@ -883,6 +941,11 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
                 view.setImportantForAccessibility(state.accessibility());
         }
         hidden.clear();
+        if(hiddenCardBackground!=null){
+            try{CloudHook.restoreCardMaterial(card,hiddenCardBackground,this,expandedHandoff);}
+            catch(Throwable error){ShadeHook.frameworkFailure("cloud-card-material-restore",error);}
+            hiddenCardBackground=null;
+        }
     }
     private void unwatch(){for(ViewTreeObserver observer:observers)if(observer.isAlive())observer.removeOnPreDrawListener(this);observers.clear();}
     void dispose() {
@@ -891,6 +954,7 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
         contentSwitch.clear();
         if(disposed)return;
         disposed=true;
+        cancelFrameCommit();
         body.setVisibility(View.INVISIBLE);
         if(nativeMaterial!=null)try{nativeMaterial.opacity(0);}catch(Throwable error){ShadeHook.frameworkFailure("cloud-material-release",error);}
         body.removeCallbacks(resetNativeFrame);nativeFrameScheduled=false;
@@ -1153,11 +1217,12 @@ final class CloudMorphSurface implements ViewTreeObserver.OnPreDrawListener {
                         if(material==null)material=Reflect.newInstance(Reflect.findClass("com.oplus.view.ViewRootManager",loader),Shape.this);
                         materialReady=true;styledConfig=null;updateStyle();
                         if(getBackground()==null) {
-                            if(++attempts<8){postInvalidateOnAnimation();return true;}
+                            if(++attempts<8){materialReady=false;postInvalidateOnAnimation();return !transientScene;}
                             throw new IllegalStateException("Unified cloud native material unavailable");
                         }
                         getViewTreeObserver().removeOnPreDrawListener(this);
                         if(current!=null)applyFrameGeometry(current);
+                        if(firstFrame!=null)afterCommit(body,firstFrame);
                         ShadeHook.resourceHit("cloud-unified-material-attached");
                     }catch(Throwable error){getViewTreeObserver().removeOnPreDrawListener(this);
                         ShadeHook.frameworkFailure("cloud-unified-material",error);

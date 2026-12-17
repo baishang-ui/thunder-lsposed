@@ -94,6 +94,9 @@ final class CloudMorphSurface {
     }
     boolean visible(){return hostAllowed&&businessAllowed&&opacity>0;}
     void show(){attached=true;}
+    Runnable firstFrame,hostFrame;
+    void afterFirstFrame(Runnable action){firstFrame=action;}
+    void returnToHost(boolean opening,Runnable action){hostFrame=action;}
     int frameWrites;
     void suppressNative(){container.setAlpha(0);if(card!=null)card.setAlpha(0);if(owner!=null)owner.setAlpha(0);}
     void frame(CloudMorphHook.Frame value){frameWrites++;frame=value;suppressNative();}

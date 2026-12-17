@@ -1,21 +1,11 @@
 package io.github.baishangui.thunder
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
-import io.github.suqi8.coui.kmp.layout.BottomSheetDefaults
-import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
 internal enum class SettingsPage(val stylePage: String? = null, private val managementTitle: String? = null) {
@@ -52,23 +42,19 @@ internal enum class SettingsPage(val stylePage: String? = null, private val mana
 }
 
 @Composable
-internal fun ManagementSheet(show: Boolean, dismiss: () -> Unit, canRestart: Boolean,
-    open: (SettingsPage) -> Unit, restart: () -> Unit) {
-    val blur = settingsPanelBlur(MaterialBlurDefaults::bottomSheet)
-    OverlayBottomSheet(show = show, title = stringResource(R.string.workbench_management),
-        showDragHandle = true, onDismissRequest = dismiss, backgroundModifier = blur ?: Modifier,
-        backgroundColor = if (blur == null) BottomSheetDefaults.backgroundColor() else Color.Transparent,
-        materialStroke = blur != null) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            CardListGroup {
-                SettingsPage.entries.filter { it.stylePage == null }.forEach { page ->
-                    item(page) { SettingsMenuItem(page.title, page.description, page.icon) { open(page) } }
-                }
-                item {
-                    BasicComponent(title = stringResource(R.string.workbench_restart), enabled = canRestart,
-                        startAction = { SettingsIcon(COUIIcons.Refresh) }, onClick = restart)
-                }
-            }
+internal fun AppSettingsMenu(canRestart: Boolean, open: (SettingsPage) -> Unit, restart: () -> Unit) {
+    SettingsMenuGroup(null) {
+        listOf(SettingsPage.Appearance, SettingsPage.Configuration).forEach { page ->
+            item(page) { SettingsMenuItem(page.title, page.description, page.icon) { open(page) } }
+        }
+    }
+    SettingsMenuGroup(stringResource(R.string.workbench_module)) {
+        listOf(SettingsPage.Runtime, SettingsPage.About).forEach { page ->
+            item(page) { SettingsMenuItem(page.title, page.description, page.icon) { open(page) } }
+        }
+        item {
+            BasicComponent(title = stringResource(R.string.workbench_restart), enabled = canRestart,
+                startAction = { SettingsIcon(COUIIcons.Refresh) }, onClick = restart)
         }
     }
 }

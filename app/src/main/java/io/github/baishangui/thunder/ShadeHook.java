@@ -181,7 +181,8 @@ public final class ShadeHook {
                 @Override protected void afterHookedMethod(HookCallback.Param p) {
                     if (p.hasThrowable() || p.getResult() == null) return;
                     String type = ((Enum<?>) p.args[1]).name();
-                    if (!"FULLSCREENBANNER".equals(type)&&!"NOTIFICATION".equals(type)&&!"CUSTOM".equals(type)&&!"CAPSULE".equals(type)) return;
+                    if (!"FULLSCREENBANNER".equals(type)&&!"NOTIFICATION".equals(type)&&!"CUSTOM".equals(type)&&!"CAPSULE".equals(type)
+                            && !("MENU".equals(type)&&NotificationCardHook.isGroupOverlay(p.args[0]))) return;
                     try {
                         Object proxy = p.getResult();
                         Object blur = Reflect.callMethod(proxy, "getBlurConfig");
@@ -625,10 +626,10 @@ public final class ShadeHook {
     private static final class PlatformMix {
         final Object source,replacement;
         final int color;
-        final boolean panel;
+        final boolean panel,wallpaper;
         Object scale,alpha;
-        PlatformMix(Object source,Object replacement,int color,boolean panel) {
-            this.source=source;this.replacement=replacement;this.color=color;this.panel=panel;
+        PlatformMix(Object source,Object replacement,int color,boolean panel,boolean wallpaper) {
+            this.source=source;this.replacement=replacement;this.color=color;this.panel=panel;this.wallpaper=wallpaper;
         }
         void syncFlags() {
             Object currentScale=Reflect.callMethod(source,"getMirrorScale");
@@ -648,8 +649,11 @@ public final class ShadeHook {
         boolean single=shaderConfigClass.isInstance(original);
         if(panel&&!single)return original;
         int color=area.color>>>24==0?0:area.color;
+        NativeConfigScope scope=nativeConfigScope.get();
+        boolean wallpaper=scope!=null&&scope.blur==blur&&"BlurTypeBlendWallpaper".equals(scope.backend)
+            &&"notification-card".equals(Reflect.getAdditionalInstanceField(blur,ROLE));
         PlatformMix cached=blur==null?null:(PlatformMix)Reflect.getAdditionalInstanceField(blur,"thunder-platform-mix");
-        if(cached!=null&&cached.source==original&&cached.color==color&&cached.panel==panel) {
+        if(cached!=null&&cached.source==original&&cached.color==color&&cached.panel==panel&&cached.wallpaper==wallpaper) {
             cached.syncFlags();
             return cached.replacement;
         }
@@ -661,24 +665,29 @@ public final class ShadeHook {
             || original.getClass().getName().equals(BLUR+"BlurMixConfig$BlurMixMulti");
         if(!multi&&!single&&!plain)return original;
         // C17 AGSL MIX interpolates straight RGB by the selected alpha.
-        int mode=color==0?0:1;
-        Object tint=Reflect.newInstance(shaderClass,mode,color,0,0);
         Object result;
-        if(multi) {
-            Object empty=Reflect.newInstance(shaderClass,0,0,0,0);
-            result=Reflect.newInstance(multiShaderConfigClass,tint,empty);
-        } else result=Reflect.newInstance(shaderConfigClass,tint);
+        if(wallpaper)result=singleMix(color);
+        else {
+            Object tint=Reflect.newInstance(shaderClass,color==0?0:1,color,0,0);
+            if(multi) {
+                Object empty=Reflect.newInstance(shaderClass,0,0,0,0);
+                result=Reflect.newInstance(multiShaderConfigClass,tint,empty);
+            } else result=Reflect.newInstance(shaderConfigClass,tint);
+        }
         Reflect.callMethod(result,"setPlaceHolderColor",panel?0:color);
         Reflect.setAdditionalInstanceField(result,"thunder-native-mix",original);
         Reflect.setAdditionalInstanceField(result,"thunder-custom-tint",true);
         if(blur!=null&&String.valueOf(Reflect.getAdditionalInstanceField(blur,ROLE)).startsWith("volume-"))
             Reflect.setAdditionalInstanceField(result,"thunder-volume-tint",true);
-        PlatformMix mix=new PlatformMix(original,result,color,panel);
+        PlatformMix mix=new PlatformMix(original,result,color,panel,wallpaper);
         mix.syncFlags();
         if(blur!=null)Reflect.setAdditionalInstanceField(blur,"thunder-platform-mix",mix);
         return result;
     }
     private record MotionMix(Object source,int color,Object mirrorScale,Object replacement) {}
+    private static Object singleMix(int color) {
+        return Reflect.newInstance(motionConfigClass,Reflect.newInstance(mixClass,color==0?0:1,color,0));
+    }
     private static Object motionMix(Object blur,Object original,HookConfig.Area area) {
         // OplusBlurParam has its own enum: 1=COLORMIX, 4=GLOW_OVERLAY.
         // Keep the tint in the compositor; BackgroundBlurDrawable.setColor is a
@@ -689,8 +698,7 @@ public final class ShadeHook {
         Object scale=original==null?null:Reflect.callMethod(original,"getMirrorScale");
         if(cached!=null&&cached.source==original&&cached.color==color&&Objects.equals(cached.mirrorScale,scale))
             return cached.replacement;
-        Object replacement=Reflect.newInstance(motionConfigClass,
-            Reflect.newInstance(mixClass,color==0?0:1,color,0));
+        Object replacement=singleMix(color);
         if(scale!=null)Reflect.callMethod(replacement,"setMirrorScale",scale);
         Reflect.callMethod(replacement,"setAlphaWithBlurAmount",true);
         Reflect.setAdditionalInstanceField(blur,"thunder-motion-mix",new MotionMix(original,color,scale,replacement));

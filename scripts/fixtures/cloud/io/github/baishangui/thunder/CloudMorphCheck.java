@@ -345,10 +345,15 @@ public class CloudMorphCheck {
         check(materialCard.bg.lastAlpha==0,"the native blur is suppressed while the morph draws its own background");
         CloudHook.hideCardMaterial(materialCard,newOwner);
         materialCard.setAlpha(.8f);
-        CloudHook.restoreCardMaterial(materialCard,background,oldOwner);
-        check(materialCard.bg.lastAlpha==0,"a stale animation cannot restore a reused card background");
-        CloudHook.restoreCardMaterial(materialCard,background,newOwner);
-        check(materialCard.bg.lastAlpha==.8f,"the current owner restores native alpha");
+        materialCard.bg.bounds=new android.graphics.Rect(10,20,180,90);
+        int invalidations=materialCard.bg.invalidations;
+        CloudHook.restoreCardMaterial(materialCard,background,oldOwner,true);
+        check(materialCard.bg.lastAlpha==0&&materialCard.bg.boundsResets==0,"a stale animation cannot restore a reused card background");
+        CloudHook.restoreCardMaterial(materialCard,background,newOwner,true);
+        check(materialCard.bg.lastAlpha==.8f&&materialCard.bg.bounds==null&&materialCard.bg.boundsResets==1,
+            "the current owner restores native alpha and both background bounds");
+        check(materialCard.bg.invalidations>invalidations&&materialCard.outlineInvalidations>0,
+            "the endpoint redraws the card and background without a drag");
         for(int index=0;index<3;index++){
             View card=card(800,280);card.screenX=80;card.screenY=120+index*300;
             scene.j.g.cards.cards.add(card);scene.j.g.cards.addView(card);
@@ -362,6 +367,11 @@ public class CloudMorphCheck {
             check(CloudMorphSurface.created.size()==start+3,"one grouped three-card surface per native transition");
             var lead=CloudMorphSurface.created.get(start);
             var follower=CloudMorphSurface.created.get(start+1);
+            check(lead.firstFrame!=null&&ValueAnimator.running.isEmpty(),"motion waits for a real presentation frame");
+            var staged=lead.frame;
+            scene.j.g.getViewTreeObserver().dispatchOnPreDraw();
+            check(staged.equals(lead.frame)&&ValueAnimator.running.isEmpty(),"host pre-draw cannot advance an uncommitted surface");
+            lead.firstFrame.run();
             var visual=clock();check(visual.duration==300,"only the visual timeline uses the selected duration");
             var previous=lead.frame;
             check(previous.width()==(opening?240:800)&&previous.height()==(opening?80:280),"starts at the actual source");
@@ -376,11 +386,18 @@ public class CloudMorphCheck {
             check(previous.width()==(opening?800:240)&&previous.height()==(opening?280:80),"ends at the exact destination");
             if(!opening)check(follower.opacity==0&&follower.frame.equals(lead.frame),"no parked rectangle is visible");
             original.end();
+            check(!lead.disposed&&!follower.disposed&&lead.hostFrame!=null,"retain the endpoint until the host commits its material");
+            lead.hostFrame.run();
             check(lead.disposed&&follower.disposed&&lead.layers.isEmpty()&&host.getAlpha()==1,"both native endpoints release temporary layers");
         }
         host.unbound=false;
-        Animator open=nativeScene(scene,Kind.CAPSULE_TO_CARD);open.start();clock().advance(.33f);
+        Animator cancelled=nativeScene(scene,Kind.CAPSULE_TO_CARD);cancelled.start();
+        var abandoned=CloudMorphSurface.created.get(CloudMorphSurface.created.size()-3);
+        cancelled.cancel();abandoned.firstFrame.run();
+        check(abandoned.disposed&&ValueAnimator.running.isEmpty(),"late first frame cannot resurrect a cancelled scene");
+        Animator open=nativeScene(scene,Kind.CAPSULE_TO_CARD);open.start();
         var lead=CloudMorphSurface.created.get(CloudMorphSurface.created.size()-3);
+        lead.firstFrame.run();clock().advance(.33f);
         var before=lead.frame;
         Animator close=nativeScene(scene,Kind.CARD_TO_CAPSULE_BY_INTERRUPT);close.start();open.cancel();
         check(lead.frame.equals(before)&&!lead.disposed,"a late cancel does not erase the successor or jump to an endpoint");
@@ -388,6 +405,14 @@ public class CloudMorphCheck {
         var handlerField=CloudMorphHook.class.getDeclaredField("layoutHandler");handlerField.setAccessible(true);
         ((android.os.Handler)handlerField.get(null)).advance(1200);
         check(lead.disposed&&lead.layers.isEmpty()&&close.getListeners().isEmpty(),"a missing native end cannot strand the stack");
+        Animator pending=nativeScene(scene,Kind.CAPSULE_TO_CARD);pending.start();
+        var handoff=CloudMorphSurface.created.get(CloudMorphSurface.created.size()-3);
+        handoff.firstFrame.run();clock().end();pending.end();
+        Animator reverse=nativeScene(scene,Kind.CARD_TO_CAPSULE);reverse.start();
+        handoff.hostFrame.run();
+        check(!handoff.disposed&&clock().getDuration()==300,"a pending host commit cannot dispose a reversed morph");
+        clock().end();reverse.end();handoff.hostFrame.run();
+        check(handoff.disposed,"only the current host commit releases the group");
         CloudMorphSurface.created.clear();
         config.putBoolean("cloud_card_position_enabled",true);
         config.putInt("cloud_card_offset_x",10);config.putInt("cloud_card_offset_y",20);CloudCheck.config(config);
